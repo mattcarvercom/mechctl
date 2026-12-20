@@ -1,0 +1,12 @@
+[Unit]
+Description=mechctl daemon (Mechrevo/Uniwill laptop control)
+Documentation=https://github.com/mattcarvercom/mechctl
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/mechctl daemon
+RuntimeDirectory=mechctl
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
