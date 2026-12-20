@@ -1,7 +1,8 @@
-use crate::controller::{Controller, FanHw, FanInfo};
+use crate::charge::{Guard, Setting};
+use crate::ec::{AcpiCall, Ec};
+use crate::fan;
 use crate::power::Power;
-use crate::tuxedo::TuxedoIo;
-use mech_core::{load_profiles, read_status, Fan, Request, Response, Status, TempProbe};
+use mech_core::{read_status, Fan, Request, Response, Status};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -10,66 +11,46 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const PROFILES_FILE: &str = "/etc/mechctl/profiles.toml";
 pub const STATE_FILE: &str = "/var/lib/mechctl/state.json";
 const GROUP: &str = "wheel";
 const SYS: &str = "/sys";
+/// A full status read is reused this long, so a polling GUI and tray are cheap.
+const STATUS_TTL: Duration = Duration::from_millis(900);
 
-/// How long a full sysfs status read is reused. Keeps a polling GUI or tray from
-/// hammering the EC (battery/ACPI reads go through it).
-const STATUS_TTL: Duration = Duration::from_secs(2);
-/// EC fan-speed readbacks cost ~40 EC interrupts each; do them rarely.
-const EC_FAN_TTL: Duration = Duration::from_secs(15);
-
+/// Only the power profile persists. The fan profile always starts on Auto: Max is
+/// a deliberate, temporary choice and must not come back after a reboot or a crash.
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
-    fan_profile: Option<String>,
     power_profile: Option<String>,
+    /// Absent in old state files: then the default (on, 80 %) applies, as the old guard did.
+    #[serde(default)]
+    charge: Option<Setting>,
 }
 
-struct Shared {
-    ctl: Mutex<Option<Controller<TuxedoIo>>>,
+struct Shared<E: Ec> {
+    ec: E,
     power: Power,
-    start: Instant,
-    warnings: Mutex<Vec<String>>,
     state_path: PathBuf,
-    probe: Mutex<TempProbe>,
+    /// The fan profile the user asked for. Max is re-asserted if the EC drops it.
+    desired: Mutex<String>,
+    warnings: Mutex<Vec<String>>,
     cache: Mutex<Option<(Instant, Status)>>,
-    ec_fans: Mutex<Option<(Instant, Vec<u8>)>>,
-    /// Copy of the controller's state, refreshed after every controller call.
-    fan_info: Mutex<Option<FanInfo>>,
-    /// Set while a profile is being applied in the background.
-    applying: std::sync::atomic::AtomicBool,
+    charge: Mutex<Guard>,
 }
 
-impl Shared {
-    fn now_s(&self) -> u64 {
-        self.start.elapsed().as_secs()
-    }
+/// (on external power, battery %) with -1 for unreadable.
+/// External power is inferred from the battery status rather than `AC0/online`:
+/// that sysfs read costs ~11 EC interrupts per read, the battery files ~1.
+fn read_power() -> (bool, i32) {
+    let rd = |f: &str| std::fs::read_to_string(format!("/sys/class/power_supply/BAT0/{f}")).ok().map(|s| s.trim().to_string());
+    let cap = rd("capacity").and_then(|c| c.parse().ok()).unwrap_or(-1);
+    let ac = !matches!(rd("status").as_deref(), Some("Discharging") | None);
+    (ac, cap)
+}
 
-    /// Cheap die temperature; re-resolves the hwmon paths once if they went stale.
-    fn temp(&self) -> Option<f32> {
-        let mut p = self.probe.lock().unwrap();
-        if let Some(t) = p.read() {
-            return Some(t);
-        }
-        *p = TempProbe::new(Path::new(SYS));
-        p.read()
-    }
-
-    /// Run `f` on the controller and refresh the snapshot. May block for as long
-    /// as the hardware does (~13 s when a manual profile is first applied).
-    fn with_ctl<R>(&self, f: impl FnOnce(&mut Controller<TuxedoIo>) -> R) -> Option<R> {
-        let mut g = self.ctl.lock().unwrap();
-        let c = g.as_mut()?;
-        let r = f(c);
-        *self.fan_info.lock().unwrap() = Some(c.snapshot());
-        Some(r)
-    }
-
+impl<E: Ec> Shared<E> {
     fn save(&self) {
-        let fan = self.fan_info.lock().unwrap().as_ref().map(|i| i.active.clone());
-        let s = Saved { fan_profile: fan, power_profile: self.power.get() };
+        let s = Saved { power_profile: self.power.get(), charge: Some(self.charge.lock().unwrap().setting()) };
         if let Some(dir) = self.state_path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -78,86 +59,90 @@ impl Shared {
         }
     }
 
-    fn base_status(&self) -> Status {
+    fn build_status(&self) -> Status {
+        let mut st = read_status(Path::new(SYS));
+        // hwmon has no fan driver here, so the EC is the source of truth.
+        st.fans.clear();
+        match fan::read_fans(&self.ec) {
+            Ok(f) => {
+                for (i, r) in f.iter().enumerate() {
+                    st.fans.push(Fan { label: format!("Fan {}", i + 1), rpm: Some(r.rpm), percent: Some(r.percent) });
+                }
+            }
+            Err(e) => st.warnings.push(format!("cannot read fans: {e}")),
+        }
+        st.fan_control = true;
+        st.fan_profiles = fan::PROFILES.iter().map(|s| s.to_string()).collect();
+        st.fan_profile = fan::current_profile(&self.ec).ok().map(String::from);
+        st.power_profiles = self.power.profiles();
+        st.power_profile = self.power.get();
+        st.charge = Some(self.charge.lock().unwrap().status());
+        st.warnings.extend(self.warnings.lock().unwrap().iter().cloned());
+        st
+    }
+
+    fn poll_charge(&self) {
+        let (ac, cap) = read_power();
+        self.charge.lock().unwrap().tick(&self.ec, ac, cap);
+    }
+
+    fn status(&self) -> Status {
         let mut c = self.cache.lock().unwrap();
         if let Some((at, st)) = c.as_ref() {
             if at.elapsed() < STATUS_TTL {
                 return st.clone();
             }
         }
-        let st = read_status(Path::new(SYS));
+        let st = self.build_status();
         *c = Some((Instant::now(), st.clone()));
-        st
-    }
-
-    fn ec_fan_percents(&self, c: &Controller<TuxedoIo>) -> Vec<u8> {
-        let mut g = self.ec_fans.lock().unwrap();
-        if let Some((at, v)) = g.as_ref() {
-            if at.elapsed() < EC_FAN_TTL {
-                return v.clone();
-            }
-        }
-        let v: Vec<u8> = (0..2).filter_map(|i| c.hw.fan_percent(i)).collect();
-        *g = Some((Instant::now(), v.clone()));
-        v
-    }
-
-    fn status(&self) -> Status {
-        let mut st = self.base_status();
-        st.control_temp = self.temp();
-        st.power_profiles = self.power.profiles();
-        st.power_profile = self.power.get();
-        st.warnings = self.warnings.lock().unwrap().clone();
-        if let Some(info) = self.fan_info.lock().unwrap().clone() {
-            st.fan_control = true;
-            st.fan_profiles = info.names;
-            st.fan_profile = Some(info.active);
-            st.warnings.extend(info.warnings);
-            if st.fans.is_empty() {
-                // No hwmon fan driver: report the commanded duty under manual
-                // control, else a cached EC readback (skipped while the hardware
-                // is busy, rather than making the client wait).
-                let pcts: Vec<u8> = match info.commanded {
-                    Some(p) => vec![p, p],
-                    None => match self.ctl.try_lock() {
-                        Ok(g) => g.as_ref().map(|c| self.ec_fan_percents(c)).unwrap_or_default(),
-                        Err(_) => vec![],
-                    },
-                };
-                for (i, p) in pcts.into_iter().enumerate() {
-                    st.fans.push(Fan { label: format!("Fan {}", i + 1), rpm: None, percent: Some(p) });
-                }
-            }
-        }
-        if self.applying.load(std::sync::atomic::Ordering::Relaxed) {
-            st.warnings.push("applying the saved fan profile...".into());
-        }
         st
     }
 
     fn handle(&self, req: Request) -> Response {
         let result = match req {
             Request::Status => Ok(()),
-            Request::SetFanProfile { name } => {
-                let temp = self.temp();
-                let now = self.now_s();
-                self.with_ctl(|c| c.set_profile(&name, temp, now))
-                    .unwrap_or_else(|| Err("fan control unavailable (is the tuxedo_io module loaded?)".into()))
-            }
+            Request::SetFanProfile { name } => fan::apply_profile(&self.ec, &name).map(|_| {
+                *self.desired.lock().unwrap() = name;
+                self.warnings.lock().unwrap().clear();
+            }),
             Request::SetPowerProfile { name } => self.power.set(&name),
+            Request::SetChargeLimit { enabled, limit } => {
+                let r = self.charge.lock().unwrap().set(&self.ec, Setting { enabled, limit });
+                if r.is_ok() {
+                    self.poll_charge();
+                }
+                r
+            }
         };
         match result {
             Ok(()) => {
-                *self.ec_fans.lock().unwrap() = None;
                 *self.cache.lock().unwrap() = None;
                 Response { error: None, status: Some(self.status()) }
             }
             Err(e) => Response { error: Some(e), status: None },
         }
     }
+
+    /// Once a second: keep a requested Max in force (the EC may drop it across
+    /// suspend). Reads are free; a write happens only if the bit went missing.
+    fn enforce(&self) {
+        if *self.desired.lock().unwrap() != "Max" {
+            return;
+        }
+        match fan::is_full(&self.ec) {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("mechctl: EC dropped full fan mode, re-applying Max");
+                if let Err(e) = fan::set_full(&self.ec, true) {
+                    self.warnings.lock().unwrap().push(format!("could not re-apply Max: {e}"));
+                }
+            }
+            Err(e) => self.warnings.lock().unwrap().push(format!("cannot check fan mode: {e}")),
+        }
+    }
 }
 
-fn serve(sh: Arc<Shared>, mut s: UnixStream) {
+fn serve<E: Ec + Send + Sync + 'static>(sh: Arc<Shared<E>>, mut s: UnixStream) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let mut line = String::new();
     if BufReader::new(&s).read_line(&mut line).is_err() {
@@ -197,7 +182,8 @@ fn clock(id: libc::clockid_t) -> f64 {
     ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
 }
 
-/// Total time this boot has spent suspended.
+/// Total time this boot has spent suspended: CLOCK_BOOTTIME runs in suspend and
+/// CLOCK_MONOTONIC does not, so this grows when we wake up.
 fn suspended_secs() -> f64 {
     clock(libc::CLOCK_BOOTTIME) - clock(libc::CLOCK_MONOTONIC)
 }
@@ -216,34 +202,30 @@ fn secure_socket(socket: &Path) {
     }
 }
 
-pub fn run(socket: &Path, profiles_file: &Path, state_path: &Path) -> std::io::Result<()> {
-    let (profiles, mut warnings) = load_profiles(profiles_file);
-    let ctl = match TuxedoIo::open() {
-        Ok(hw) => {
-            // Start from a known state: EC in charge.
-            let _ = hw.auto();
-            Some(Controller::new(hw, profiles, std::mem::take(&mut warnings)))
-        }
-        Err(e) => {
-            warnings.push(format!("fan control disabled: {e}"));
-            None
-        }
-    };
+pub fn run(socket: &Path, state_path: &Path) -> std::io::Result<()> {
+    let ec = AcpiCall::default();
+    let mut warnings = Vec::new();
+    // Start from a known state: the EC in charge of the fans.
+    if let Err(e) = fan::set_full(&ec, false) {
+        warnings.push(format!("fan control unavailable: {e} (is the acpi_call module loaded?)"));
+    }
     let power = Power::detect();
-    eprintln!("mechctl: power backend {}, fan control {}", power.backend(), if ctl.is_some() { "available" } else { "unavailable" });
-    let sh = Arc::new(Shared {
-        ctl: Mutex::new(ctl),
-        power,
-        start: Instant::now(),
-        warnings: Mutex::new(warnings),
-        state_path: state_path.to_path_buf(),
-        probe: Mutex::new(TempProbe::new(Path::new(SYS))),
-        cache: Mutex::new(None),
-        ec_fans: Mutex::new(None),
-        fan_info: Mutex::new(None),
-        applying: std::sync::atomic::AtomicBool::new(false),
-    });
-    sh.with_ctl(|_| ());
+    eprintln!("mechctl: power backend {}", power.backend());
+    let saved: Saved = std::fs::read_to_string(state_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version").ok().map(|s| s.trim().to_string());
+    let guard = Guard::new(bios.as_deref(), saved.charge.filter(|c| c.validate().is_ok()).unwrap_or_default());
+    if let Some(why) = guard.status().note {
+        eprintln!("mechctl: {why}");
+    }
+    let sh = Arc::new(Shared { ec, power, state_path: state_path.to_path_buf(), desired: Mutex::new("Auto".into()), warnings: Mutex::new(warnings), cache: Mutex::new(None), charge: Mutex::new(guard) });
+    sh.poll_charge();
+
+    // Restore the power profile the user last chose.
+    if let Some(p) = saved.power_profile {
+        if let Err(e) = sh.power.set(&p) {
+            sh.warnings.lock().unwrap().push(format!("could not restore power profile: {e}"));
+        }
+    }
 
     // Shut down cleanly: fans back to the EC.
     {
@@ -252,37 +234,37 @@ pub fn run(socket: &Path, profiles_file: &Path, state_path: &Path) -> std::io::R
         std::thread::spawn(move || {
             let mut sigs = signal_hook::iterator::Signals::new([signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT]).unwrap();
             if sigs.forever().next().is_some() {
-                sh.with_ctl(|c| c.shutdown());
+                let _ = fan::set_full(&sh.ec, false);
+                let _ = sh.charge.lock().unwrap().release(&sh.ec);
                 let _ = std::fs::remove_file(&sock);
-                eprintln!("mechctl: stopped, fans returned to EC control");
+                eprintln!("mechctl: stopped, fans and charge gate returned to the EC");
                 std::process::exit(0);
             }
         });
     }
 
-    // Control loop; also feeds the systemd watchdog so a hang gets us killed and
-    // the unit's ExecStopPost returns the fans to the EC. It only reads cheap
-    // hwmon temperatures and writes the EC when the target speed changes.
+    // Watchdog feed and Max enforcement.
     {
         let sh = sh.clone();
         std::thread::spawn(move || {
+            let mut n = 0u32;
             let mut slept = suspended_secs();
             loop {
                 std::thread::sleep(Duration::from_secs(1));
-                let temp = sh.temp();
-                let now = sh.now_s();
-                // CLOCK_BOOTTIME keeps running in suspend and CLOCK_MONOTONIC does
-                // not, so their difference growing means we just woke up.
-                let s = suspended_secs();
-                let woke = s > slept + 3.0;
-                slept = s;
-                sh.with_ctl(|c| {
-                    if woke {
-                        eprintln!("mechctl: resume detected, re-arming fan control");
-                        c.resumed();
-                    }
-                    c.tick(temp, now);
-                });
+                let now = suspended_secs();
+                let woke = now > slept + 3.0;
+                slept = now;
+                if woke {
+                    eprintln!("mechctl: resume detected");
+                    sh.charge.lock().unwrap().resumed();
+                    sh.poll_charge();
+                    *sh.cache.lock().unwrap() = None;
+                }
+                sh.enforce();
+                n += 1;
+                if n % 10 == 0 {
+                    sh.poll_charge();
+                }
                 notify("WATCHDOG=1");
             }
         });
@@ -293,35 +275,85 @@ pub fn run(socket: &Path, profiles_file: &Path, state_path: &Path) -> std::io::R
     secure_socket(socket);
     notify("READY=1");
     eprintln!("mechctl: listening on {}", socket.display());
-    // Restore what the user last chose, in the background: applying a manual fan
-    // profile takes ~13 s and the socket should be up meanwhile.
-    {
-        let sh = sh.clone();
-        let state_path = state_path.to_path_buf();
-        std::thread::spawn(move || {
-            let Some(saved) = std::fs::read_to_string(&state_path).ok().and_then(|t| serde_json::from_str::<Saved>(&t).ok()) else { return };
-            if let Some(p) = saved.power_profile {
-                if let Err(e) = sh.power.set(&p) {
-                    sh.warnings.lock().unwrap().push(format!("could not restore power profile: {e}"));
-                }
-            }
-            if let Some(f) = saved.fan_profile {
-                sh.applying.store(true, std::sync::atomic::Ordering::Relaxed);
-                let temp = sh.temp();
-                let now = sh.now_s();
-                sh.with_ctl(|c| {
-                    if let Err(e) = c.set_profile(&f, temp, now) {
-                        c.warnings.push(format!("could not restore fan profile '{f}': {e}"));
-                    }
-                });
-                sh.applying.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-        });
-    }
-
     for c in l.incoming().flatten() {
         let sh = sh.clone();
         std::thread::spawn(move || serve(sh, c));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::charge;
+    use crate::fan::tests::MockEc;
+
+    fn shared(ec: MockEc) -> Shared<MockEc> {
+        Shared { ec, power: Power::None, state_path: "/nonexistent/state.json".into(), desired: Mutex::new("Auto".into()), warnings: Mutex::new(vec![]), cache: Mutex::new(None), charge: Mutex::new(Guard::new(Some(charge::EXPECT_BIOS), Setting::default())) }
+    }
+
+    #[test]
+    fn status_reports_real_rpm_for_both_fans_and_the_profile() {
+        let sh = shared(MockEc::with(&[(0x464, 0x0C), (0x465, 0x80), (0x75B, 100), (0x46C, 0x0B), (0x46D, 0xB8), (0x75C, 90), (fan::REG_MODE, 0x40)]));
+        let st = sh.build_status();
+        assert_eq!(st.fans.len(), 2);
+        assert_eq!(st.fans[0].rpm, Some(3200));
+        assert_eq!(st.fans[1].rpm, Some(3000));
+        assert_eq!(st.fans[1].percent, Some(45));
+        assert_eq!(st.fan_profile.as_deref(), Some("Max"));
+        assert_eq!(st.fan_profiles, vec!["Auto", "Max"]);
+    }
+
+    #[test]
+    fn setting_a_profile_changes_the_ec_and_remembers_it() {
+        let sh = shared(MockEc::default());
+        let r = sh.handle(Request::SetFanProfile { name: "Max".into() });
+        assert!(r.error.is_none(), "{:?}", r.error);
+        assert_eq!(*sh.desired.lock().unwrap(), "Max");
+        assert_eq!(r.status.unwrap().fan_profile.as_deref(), Some("Max"));
+        let r = sh.handle(Request::SetFanProfile { name: "Silent".into() });
+        assert!(r.error.unwrap().contains("unknown"));
+        assert_eq!(*sh.desired.lock().unwrap(), "Max", "a rejected request changes nothing");
+    }
+
+    #[test]
+    fn max_is_reapplied_if_the_ec_drops_it_but_auto_is_left_alone() {
+        let sh = shared(MockEc::with(&[(fan::REG_MODE, 0x00)]));
+        sh.enforce();
+        assert!(sh.ec.writes.borrow().is_empty(), "Auto: never fights the EC");
+        *sh.desired.lock().unwrap() = "Max".into();
+        sh.enforce();
+        assert_eq!(fan::current_profile(&sh.ec).unwrap(), "Max");
+        let n = sh.ec.writes.borrow().len();
+        sh.enforce();
+        assert_eq!(sh.ec.writes.borrow().len(), n, "no write when it is already set");
+    }
+
+    #[test]
+    fn charge_limit_can_be_toggled_and_is_reported() {
+        let sh = shared(MockEc::with(&[(charge::REG_STATE, charge::HOLD), (charge::REG_LIMIT, 80)]));
+        let r = sh.handle(Request::SetChargeLimit { enabled: false, limit: 80 });
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let c = r.status.unwrap().charge.unwrap();
+        assert!(!c.enabled && !c.holding && c.supported);
+        assert_eq!(sh.ec.read(charge::REG_STATE).unwrap(), charge::NORMAL, "turning it off released the hold");
+        let bad = sh.handle(Request::SetChargeLimit { enabled: true, limit: 30 });
+        assert!(bad.error.unwrap().contains("60..100"));
+        assert!(!sh.charge.lock().unwrap().setting().enabled, "a rejected request changes nothing");
+    }
+
+    #[test]
+    fn old_state_files_without_a_charge_entry_still_load() {
+        let s: Saved = serde_json::from_str(r#"{"power_profile":"balanced"}"#).unwrap();
+        assert!(s.charge.is_none());
+        assert_eq!(Setting::default(), Setting { enabled: true, limit: 80 });
+    }
+
+    #[test]
+    fn status_is_cached_between_polls() {
+        let sh = shared(MockEc::with(&[(0x75B, 40)]));
+        let a = sh.status();
+        sh.ec.regs.borrow_mut().insert(0x75B, 160);
+        assert_eq!(sh.status().fans[0].percent, a.fans[0].percent, "served from cache");
+    }
 }

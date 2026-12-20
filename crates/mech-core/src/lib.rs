@@ -1,14 +1,10 @@
 //! Shared types, sysfs readers and the client protocol for mechctl and mechgui.
 
-pub mod fancurve;
-
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-
-pub use fancurve::FanProfile;
 
 /// Default daemon socket (the daemon's systemd unit has RuntimeDirectory=mechctl).
 pub const SOCKET_PATH: &str = "/run/mechctl/mechctl.sock";
@@ -29,9 +25,9 @@ pub struct Status {
     pub power_profiles: Vec<String>,
     #[serde(default)]
     pub power_profile: Option<String>,
-    /// Temperature the fan governor is acting on, when it is.
+    /// Battery charge limit, when the daemon manages one.
     #[serde(default)]
-    pub control_temp: Option<f32>,
+    pub charge: Option<ChargeStatus>,
     /// Problems the daemon wants shown (fell back to EC control, etc).
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -61,10 +57,26 @@ pub struct Battery {
     pub status: String,
 }
 
+/// Battery charge limit as reported by the daemon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChargeStatus {
+    pub enabled: bool,
+    /// Percent, 60..=100.
+    pub limit: u8,
+    /// False on an untested BIOS: the daemon never touches the EC then.
+    pub supported: bool,
+    /// The EC is currently being held in its limit-enforcing state.
+    pub holding: bool,
+    /// Why it is unsupported or stopped, when it is.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     Status,
+    SetChargeLimit { enabled: bool, limit: u8 },
     SetFanProfile { name: String },
     SetPowerProfile { name: String },
 }
@@ -81,7 +93,12 @@ fn read_trim(p: &Path) -> Option<String> {
     fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }
 
+/// hwmon devices worth reading. The others (acpitz, memory, Wi-Fi) are not shown
+/// anywhere, and acpitz reads go through the EC and cost interrupts.
+const WANTED_HWMON: [&str; 3] = ["k10temp", "amdgpu", "nvme"];
+
 /// Read fans (hwmon, when a driver exposes them), temperatures and battery.
+/// Fan hwmon devices (e.g. the kernel `uniwill` driver) are always read.
 pub fn read_status(sys: &Path) -> Status {
     let mut st = Status::default();
     let mut dirs: Vec<PathBuf> = fs::read_dir(sys.join("class/hwmon"))
@@ -90,6 +107,10 @@ pub fn read_status(sys: &Path) -> Status {
     dirs.sort();
     for dir in dirs {
         let Some(name) = read_trim(&dir.join("name")) else { continue };
+        let has_fans = dir.join("fan1_input").exists();
+        if !has_fans && !WANTED_HWMON.contains(&name.as_str()) {
+            continue;
+        }
         for i in 1..=8 {
             if let Some(rpm) = read_trim(&dir.join(format!("fan{i}_input"))).and_then(|v| v.parse().ok()) {
                 let label = read_trim(&dir.join(format!("fan{i}_label"))).unwrap_or(format!("fan{i}"));
@@ -116,56 +137,10 @@ pub fn read_status(sys: &Path) -> Status {
     st
 }
 
-/// Highest of the CPU/iGPU die temperatures, the input the fan governor uses.
-pub fn control_temp(st: &Status) -> Option<f32> {
-    st.temps
-        .iter()
-        .filter(|t| (t.source == "k10temp" && t.label == "Tctl") || (t.source == "amdgpu" && t.label == "edge"))
-        .map(|t| t.celsius)
-        .fold(None, |a: Option<f32>, v| Some(a.map_or(v, |x| x.max(v))))
-}
-
-/// Reads the die temperatures the fan governor needs, and nothing else.
-///
-/// Reading `k10temp`/`amdgpu` hwmon files is nearly free, unlike `tuxedo_io`
-/// EC reads (about 40 EC interrupts each, which is what made TCC audibly tick),
-/// ACPI thermal zones or AC state. Paths are resolved once.
-#[derive(Debug, Default)]
-pub struct TempProbe {
-    files: Vec<PathBuf>,
-}
-
-impl TempProbe {
-    pub fn new(sys: &Path) -> Self {
-        let mut files = Vec::new();
-        let mut dirs: Vec<PathBuf> = fs::read_dir(sys.join("class/hwmon")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        dirs.sort();
-        for dir in dirs {
-            let name = read_trim(&dir.join("name")).unwrap_or_default();
-            let label = read_trim(&dir.join("temp1_label")).unwrap_or_default();
-            if (name == "k10temp" && label == "Tctl") || (name == "amdgpu" && label == "edge") {
-                files.push(dir.join("temp1_input"));
-            }
-        }
-        TempProbe { files }
-    }
-
-    /// Hottest of the sources, or None if none can be read.
-    pub fn read(&self) -> Option<f32> {
-        self.files
-            .iter()
-            .filter_map(|f| read_trim(f).and_then(|v| v.parse::<i64>().ok()))
-            .map(|m| m as f32 / 1000.0)
-            .fold(None, |a: Option<f32>, v| Some(a.map_or(v, |x| x.max(v))))
-    }
-}
-
 /// Send one request to the daemon.
 pub fn request(socket: &Path, req: &Request) -> std::io::Result<Response> {
     let mut s = UnixStream::connect(socket)?;
-    // The first manual fan request makes the driver write ~100 EC bytes (~13 s).
-    let wait = if matches!(req, Request::Status) { 5 } else { 60 };
-    s.set_read_timeout(Some(std::time::Duration::from_secs(wait)))?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
     writeln!(s, "{}", serde_json::to_string(req).unwrap())?;
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line)?;
@@ -194,45 +169,6 @@ pub fn set_profile(socket: &Path, req: Request) -> Result<Status, String> {
         (Some(s), None) => Ok(s),
         _ => Err("empty reply".into()),
     }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ConfigFile {
-    #[serde(default)]
-    fan_profile: Vec<FanProfile>,
-}
-
-/// Built-in fan profiles plus any from a TOML file:
-///
-/// ```toml
-/// [[fan_profile]]
-/// name = "Quiet"
-/// points = [[0, 0], [60, 0], [75, 40], [90, 100]]
-/// ```
-///
-/// A file profile with the name of a built-in replaces it. Invalid profiles are
-/// skipped and reported in the returned warnings.
-pub fn load_profiles(path: &Path) -> (Vec<FanProfile>, Vec<String>) {
-    let mut profiles = fancurve::builtin_profiles();
-    let mut warnings = Vec::new();
-    let Ok(text) = fs::read_to_string(path) else { return (profiles, warnings) };
-    match toml::from_str::<ConfigFile>(&text) {
-        Err(e) => warnings.push(format!("{}: {e}", path.display())),
-        Ok(cfg) => {
-            for p in cfg.fan_profile {
-                if let Err(e) = p.validate() {
-                    warnings.push(format!("ignored profile: {e}"));
-                    continue;
-                }
-                match profiles.iter_mut().find(|b| b.name == p.name) {
-                    Some(slot) if slot.is_auto() => warnings.push("the Auto profile cannot be replaced".into()),
-                    Some(slot) => *slot = p,
-                    None => profiles.push(p),
-                }
-            }
-        }
-    }
-    (profiles, warnings)
 }
 
 #[cfg(test)]
@@ -267,37 +203,22 @@ mod tests {
     }
 
     #[test]
+    fn unneeded_sensors_are_not_read() {
+        let t = tempfile::tempdir().unwrap();
+        for (n, name) in [(0, "acpitz"), (1, "k10temp"), (2, "mt7921_phy0"), (3, "spd5118")] {
+            let d = t.path().join(format!("class/hwmon/hwmon{n}"));
+            w(&d.join("name"), name);
+            w(&d.join("temp1_input"), "50000\n");
+        }
+        let s = read_status(t.path());
+        assert_eq!(s.temps.len(), 1);
+        assert_eq!(s.temps[0].source, "k10temp");
+    }
+
+    #[test]
     fn empty_sysfs_is_empty_status() {
         let t = tempfile::tempdir().unwrap();
         assert_eq!(read_status(t.path()), Status::default());
-    }
-
-    #[test]
-    fn control_temp_is_hottest_die_sensor() {
-        let mut s = Status::default();
-        let t = |source: &str, label: &str, c| Temp { source: source.into(), label: label.into(), celsius: c };
-        s.temps = vec![t("acpitz", "temp1", 99.0), t("k10temp", "Tctl", 55.0), t("amdgpu", "edge", 61.0), t("nvme", "Composite", 90.0)];
-        assert_eq!(control_temp(&s), Some(61.0), "acpitz and nvme must not drive the fans");
-        s.temps.clear();
-        assert_eq!(control_temp(&s), None);
-    }
-
-    #[test]
-    fn temp_probe_uses_only_die_sensors_and_takes_the_hottest() {
-        let t = tempfile::tempdir().unwrap();
-        let hw = |n: u32, name: &str, label: &str, milli: &str| {
-            let d = t.path().join(format!("class/hwmon/hwmon{n}"));
-            w(&d.join("name"), name);
-            w(&d.join("temp1_label"), label);
-            w(&d.join("temp1_input"), milli);
-        };
-        hw(0, "acpitz", "temp1", "99000");
-        hw(1, "k10temp", "Tctl", "55000");
-        hw(2, "amdgpu", "edge", "61500");
-        hw(3, "nvme", "Composite", "90000");
-        let p = TempProbe::new(t.path());
-        assert_eq!(p.read(), Some(61.5));
-        assert_eq!(TempProbe::new(&t.path().join("nowhere")).read(), None);
     }
 
     #[test]
@@ -306,46 +227,4 @@ mod tests {
         assert!(!s.fan_control && s.fan_profiles.is_empty());
     }
 
-    #[test]
-    fn config_overrides_adds_and_rejects() {
-        let t = tempfile::tempdir().unwrap();
-        let f = t.path().join("p.toml");
-        fs::write(
-            &f,
-            r#"
-[[fan_profile]]
-name = "Silent"
-points = [[0, 0], [70, 30], [90, 100]]
-[[fan_profile]]
-name = "Mine"
-points = [[0, 20], [80, 100]]
-[[fan_profile]]
-name = "Bad"
-points = [[50, 10], [40, 20]]
-[[fan_profile]]
-name = "Auto"
-points = [[0, 0]]
-"#,
-        )
-        .unwrap();
-        let (p, warn) = load_profiles(&f);
-        assert_eq!(p.iter().find(|x| x.name == "Silent").unwrap().points.as_ref().unwrap()[1], (70.0, 30));
-        assert!(p.iter().any(|x| x.name == "Mine"));
-        assert!(!p.iter().any(|x| x.name == "Bad"));
-        assert!(p[0].is_auto(), "Auto stays EC-controlled");
-        assert_eq!(warn.len(), 2, "{warn:?}");
-    }
-
-    #[test]
-    fn missing_or_broken_config_keeps_builtins() {
-        let t = tempfile::tempdir().unwrap();
-        let (p, w) = load_profiles(&t.path().join("none.toml"));
-        assert_eq!(p.len(), fancurve::builtin_profiles().len());
-        assert!(w.is_empty());
-        let f = t.path().join("bad.toml");
-        fs::write(&f, "not [valid").unwrap();
-        let (p, w) = load_profiles(&f);
-        assert_eq!(p.len(), fancurve::builtin_profiles().len());
-        assert_eq!(w.len(), 1);
-    }
 }

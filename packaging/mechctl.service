@@ -6,20 +6,21 @@ Wants=power-profiles-daemon.service
 [Service]
 Type=notify
 NotifyAccess=main
-ExecStartPre=-/usr/bin/modprobe tuxedo_io
+ExecStartPre=-/usr/bin/modprobe acpi_call
 ExecStart=/usr/local/bin/mechctl daemon
-# However we stop (clean exit, crash, SIGKILL, watchdog), hand the fans back to the
-# EC: it keeps the last manual speed otherwise.
+# However we stop (clean exit, crash, SIGKILL, watchdog), hand the fans back to the EC:
+# Max (full fan mode) is held by the EC, so it would otherwise stay on.
 ExecStopPost=-/usr/local/bin/mechctl fan-auto
+# Same for the battery charge gate: never leave the EC held if we are gone.
+ExecStopPost=-/usr/local/bin/mechctl charge-restore
 Restart=on-failure
 RestartSec=2
-# The first manual fan profile blocks the control loop ~13 s while the driver
-# programs the EC, so this must stay well above that.
-WatchdogSec=60
+WatchdogSec=30
 RuntimeDirectory=mechctl
 StateDirectory=mechctl
-ConfigurationDirectory=mechctl
 ProtectSystem=strict
+# /run: the acpi_call lock shared with an earlier shell script
+ReadWritePaths=/run
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

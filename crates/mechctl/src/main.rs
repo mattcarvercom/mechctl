@@ -1,10 +1,10 @@
-mod controller;
+mod charge;
 mod daemon;
+mod ec;
+mod fan;
 mod power;
-mod tuxedo;
 
 use clap::{Parser, Subcommand};
-use controller::FanHw;
 use mech_core::{Request, SOCKET_PATH, Status, read_status, set_profile, status_any};
 use std::path::{Path, PathBuf};
 
@@ -28,16 +28,19 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Show or set the fan profile (e.g. Auto, Silent, Balanced, Performance, Max).
+    /// Show or set the fan profile (Auto = the EC's own control, Max = both fans at 100 %).
     Fan { name: Option<String> },
     /// Show or set the power profile (power-saver, balanced, performance).
     Power { name: Option<String> },
+    /// Show or set the battery charge limit: a percentage (60-100), or `off`.
+    Charge { value: Option<String> },
     /// Emergency: give the fans back to the EC right now (needs root, no daemon).
     FanAuto,
+    /// Release the charge-limit hold on the EC right now (needs root, no daemon).
+    /// Run by the unit's ExecStopPost and the suspend hook.
+    ChargeRestore,
     /// Run the daemon (root).
     Daemon {
-        #[arg(long, default_value = daemon::PROFILES_FILE)]
-        profiles: PathBuf,
         #[arg(long, default_value = daemon::STATE_FILE)]
         state: PathBuf,
     },
@@ -58,6 +61,9 @@ fn print_status(st: &Status) {
     if let Some(b) = &st.battery {
         println!("batt {}%  {}", b.percent, b.status);
     }
+    if let Some(c) = &st.charge {
+        println!("charge limit  {} at {}%{}", if c.enabled { "on" } else { "off" }, c.limit, if c.holding { "  (holding)" } else { "" });
+    }
     match &st.fan_profile {
         Some(p) => println!("fan profile   {p}   (available: {})", st.fan_profiles.join(", ")),
         None => println!("fan profile   unavailable"),
@@ -65,9 +71,6 @@ fn print_status(st: &Status) {
     match &st.power_profile {
         Some(p) => println!("power profile {p}   (available: {})", st.power_profiles.join(", ")),
         None => println!("power profile unavailable"),
-    }
-    if let Some(t) = st.control_temp {
-        println!("control temp  {t:.0} C");
     }
     for w in &st.warnings {
         println!("WARNING: {w}");
@@ -78,10 +81,9 @@ fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let sock = cli.socket.as_path();
     match cli.cmd {
-        Cmd::Daemon { profiles, state } => daemon::run(sock, &profiles, &state).map_err(|e| e.to_string()),
+        Cmd::Daemon { state } => daemon::run(sock, &state).map_err(|e| e.to_string()),
         Cmd::FanAuto => {
-            let io = tuxedo::TuxedoIo::open().map_err(|e| format!("{}: {e}", tuxedo::DEVICE))?;
-            io.auto().map_err(|e| e.to_string())?;
+            fan::set_full(&ec::AcpiCall::default(), false).map_err(|e| e.to_string())?;
             println!("fans returned to EC control");
             Ok(())
         }
@@ -94,9 +96,42 @@ fn run() -> Result<(), String> {
             }
             Ok(())
         }
+        Cmd::ChargeRestore => {
+            let ec = ec::AcpiCall::default();
+            charge::Guard::new(Some(charge::EXPECT_BIOS), Default::default()).release(&ec)?;
+            println!("charge gate released (if it was held)");
+            Ok(())
+        }
+        Cmd::Charge { value } => charge_cmd(sock, value),
         Cmd::Fan { name } => profile_cmd(sock, name, |n| Request::SetFanProfile { name: n }, |s| (&s.fan_profile, &s.fan_profiles)),
         Cmd::Power { name } => profile_cmd(sock, name, |n| Request::SetPowerProfile { name: n }, |s| (&s.power_profile, &s.power_profiles)),
     }
+}
+
+fn charge_cmd(sock: &Path, value: Option<String>) -> Result<(), String> {
+    let cur = mech_core::query_daemon(sock).map_err(|e| format!("daemon not reachable: {e}"))?.charge;
+    let st = match value.as_deref() {
+        None => cur,
+        Some(v) => {
+            let limit = cur.as_ref().map(|c| c.limit).unwrap_or(80);
+            let req = match v {
+                "off" => Request::SetChargeLimit { enabled: false, limit },
+                n => Request::SetChargeLimit { enabled: true, limit: n.trim_end_matches('%').parse().map_err(|_| format!("'{v}' is not a percentage or 'off'"))? },
+            };
+            set_profile(sock, req)?.charge
+        }
+    };
+    match st {
+        None => println!("charge limit unavailable"),
+        Some(c) => println!(
+            "{}  limit {}%{}{}",
+            if c.enabled { "on" } else { "off" },
+            c.limit,
+            if c.holding { "  (holding)" } else { "" },
+            c.note.map(|n| format!("  [{n}]")).unwrap_or_default()
+        ),
+    }
+    Ok(())
 }
 
 fn profile_cmd(
