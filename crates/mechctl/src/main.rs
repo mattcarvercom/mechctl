@@ -1,86 +1,122 @@
+mod controller;
+mod daemon;
+mod power;
+mod tuxedo;
+
 use clap::{Parser, Subcommand};
-use mech_core::{Request, SOCKET_PATH, query_daemon, read_status, status_any};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use controller::FanHw;
+use mech_core::{Request, SOCKET_PATH, Status, read_status, set_profile, status_any};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(version, about = "Mechrevo (Uniwill) laptop control")]
 struct Cli {
+    /// Daemon socket.
+    #[arg(long, global = true, default_value = SOCKET_PATH)]
+    socket: PathBuf,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Print fans, temperatures and battery.
+    /// Print fans, temperatures, profiles and battery.
     Status {
         /// Read sysfs directly instead of asking the daemon.
         #[arg(long)]
         direct: bool,
         #[arg(long)]
         json: bool,
-        #[arg(long, default_value = SOCKET_PATH)]
-        socket: PathBuf,
     },
-    /// Run the daemon (read-only API for now).
+    /// Show or set the fan profile (e.g. Auto, Silent, Balanced, Performance, Max).
+    Fan { name: Option<String> },
+    /// Show or set the power profile (power-saver, balanced, performance).
+    Power { name: Option<String> },
+    /// Emergency: give the fans back to the EC right now (needs root, no daemon).
+    FanAuto,
+    /// Run the daemon (root).
     Daemon {
-        #[arg(long, default_value = SOCKET_PATH)]
-        socket: PathBuf,
+        #[arg(long, default_value = daemon::PROFILES_FILE)]
+        profiles: PathBuf,
+        #[arg(long, default_value = daemon::STATE_FILE)]
+        state: PathBuf,
     },
 }
 
-fn serve(mut s: UnixStream) {
-    let mut line = String::new();
-    if BufReader::new(&s).read_line(&mut line).is_err() {
-        return;
+fn print_status(st: &Status) {
+    if st.fans.is_empty() {
+        println!("fans: not readable");
     }
-    let reply = match serde_json::from_str::<Request>(&line) {
-        Ok(Request::Status) => serde_json::to_string(&read_status(Path::new("/sys"))).unwrap(),
-        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
-    };
-    let _ = writeln!(s, "{reply}");
+    for f in &st.fans {
+        let rpm = f.rpm.map(|r| format!("{r:>5} RPM")).unwrap_or_default();
+        let pct = f.percent.map(|p| format!("{p:>3} %")).unwrap_or_default();
+        println!("fan  {:<10} {rpm} {pct}", f.label);
+    }
+    for t in &st.temps {
+        println!("temp {:<8} {:<10} {:>5.1} C", t.source, t.label, t.celsius);
+    }
+    if let Some(b) = &st.battery {
+        println!("batt {}%  {}", b.percent, b.status);
+    }
+    match &st.fan_profile {
+        Some(p) => println!("fan profile   {p}   (available: {})", st.fan_profiles.join(", ")),
+        None => println!("fan profile   unavailable"),
+    }
+    match &st.power_profile {
+        Some(p) => println!("power profile {p}   (available: {})", st.power_profiles.join(", ")),
+        None => println!("power profile unavailable"),
+    }
+    if let Some(t) = st.control_temp {
+        println!("control temp  {t:.0} C");
+    }
+    for w in &st.warnings {
+        println!("WARNING: {w}");
+    }
 }
 
-fn daemon(socket: &Path) -> std::io::Result<()> {
-    let _ = std::fs::remove_file(socket);
-    let l = UnixListener::bind(socket)?;
-    // The API is read-only, so any local user may query it.
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o666))?;
-    eprintln!("mechctl: listening on {}", socket.display());
-    for c in l.incoming().flatten() {
-        std::thread::spawn(move || serve(c));
-    }
-    Ok(())
-}
-
-fn main() -> std::io::Result<()> {
-    match Cli::parse().cmd {
-        Cmd::Daemon { socket } => daemon(&socket),
-        Cmd::Status { direct, json, socket } => {
-            let st = if direct { read_status(Path::new("/sys")) } else { query_daemon(&socket).or_else(|e| {
-                eprintln!("mechctl: daemon not reachable ({e}); reading sysfs directly");
-                Ok::<_, std::io::Error>(status_any(&socket))
-            })? };
+fn run() -> Result<(), String> {
+    let cli = Cli::parse();
+    let sock = cli.socket.as_path();
+    match cli.cmd {
+        Cmd::Daemon { profiles, state } => daemon::run(sock, &profiles, &state).map_err(|e| e.to_string()),
+        Cmd::FanAuto => {
+            let io = tuxedo::TuxedoIo::open().map_err(|e| format!("{}: {e}", tuxedo::DEVICE))?;
+            io.auto().map_err(|e| e.to_string())?;
+            println!("fans returned to EC control");
+            Ok(())
+        }
+        Cmd::Status { direct, json } => {
+            let st = if direct { read_status(Path::new("/sys")) } else { status_any(sock) };
             if json {
                 println!("{}", serde_json::to_string_pretty(&st).unwrap());
-                return Ok(());
-            }
-            if st.fans.is_empty() {
-                println!("fans: none exposed (load uniwill-laptop to read them)");
-            }
-            for f in &st.fans {
-                let pwm = f.pwm.map(|p| format!("  pwm {p}")).unwrap_or_default();
-                println!("fan  {:<10} {:>5} RPM{pwm}", f.label, f.rpm);
-            }
-            for t in &st.temps {
-                println!("temp {:<8} {:<10} {:>5.1} C", t.source, t.label, t.celsius);
-            }
-            if let Some(b) = st.battery {
-                println!("batt {}%  {}", b.percent, b.status);
+            } else {
+                print_status(&st);
             }
             Ok(())
         }
+        Cmd::Fan { name } => profile_cmd(sock, name, |n| Request::SetFanProfile { name: n }, |s| (&s.fan_profile, &s.fan_profiles)),
+        Cmd::Power { name } => profile_cmd(sock, name, |n| Request::SetPowerProfile { name: n }, |s| (&s.power_profile, &s.power_profiles)),
+    }
+}
+
+fn profile_cmd(
+    sock: &Path,
+    name: Option<String>,
+    req: impl Fn(String) -> Request,
+    pick: impl Fn(&Status) -> (&Option<String>, &Vec<String>),
+) -> Result<(), String> {
+    let st = match name {
+        Some(n) => set_profile(sock, req(n))?,
+        None => mech_core::query_daemon(sock).map_err(|e| format!("daemon not reachable: {e}"))?,
+    };
+    let (cur, all) = pick(&st);
+    println!("{}   (available: {})", cur.as_deref().unwrap_or("unavailable"), all.join(", "));
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("mechctl: {e}");
+        std::process::exit(1);
     }
 }

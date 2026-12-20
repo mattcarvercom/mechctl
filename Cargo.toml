@@ -7,3 +7,12 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/mattcarvercom/mechctl"
+
+# A panic in the daemon must kill it so systemd restarts it and ExecStopPost
+# returns the fans to the EC; never limp on with half the threads dead.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "thin"

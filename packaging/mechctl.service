@@ -1,12 +1,28 @@
 [Unit]
-Description=mechctl daemon (Mechrevo/Uniwill laptop control)
-Documentation=https://github.com/mattcarvercom/mechctl
+Description=mechctl daemon (Mechrevo/Uniwill fan and power profiles)
+After=power-profiles-daemon.service systemd-modules-load.service
+Wants=power-profiles-daemon.service
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+ExecStartPre=-/usr/bin/modprobe tuxedo_io
 ExecStart=/usr/local/bin/mechctl daemon
-RuntimeDirectory=mechctl
+# However we stop (clean exit, crash, SIGKILL, watchdog), hand the fans back to the
+# EC: it keeps the last manual speed otherwise.
+ExecStopPost=-/usr/local/bin/mechctl fan-auto
 Restart=on-failure
+RestartSec=2
+# The first manual fan profile blocks the control loop ~13 s while the driver
+# programs the EC, so this must stay well above that.
+WatchdogSec=60
+RuntimeDirectory=mechctl
+StateDirectory=mechctl
+ConfigurationDirectory=mechctl
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=multi-user.target
