@@ -1,11 +1,26 @@
-# mechctl
+# MechRevo Control
 
-Small, purpose-built power, fan and battery control for Mechrevo (Uniwill EC) laptops, in Rust.
-Built and tested on a Mechrevo Wujie 14XA (board `X4HP4NAL`, BIOS N.1.10MRO18) on CachyOS/GNOME, to replace TUXEDO Control Center.
-Layout is modelled on z13ctl/z13gui.
+**MechRevo Control** (short for *Mechanical Revolution Control*; the repository, CLI and daemon are called `mechctl`, the window and tray `mechgui`)
+is a small, purpose-built power, fan and battery-charge control for Mechrevo laptops with a Uniwill embedded controller, written in Rust.
+It replaces TUXEDO Control Center, which it does not need.
+
+## Hardware
+
+Built for and tested on one machine:
+
+| | |
+|---|---|
+| Model | Mechrevo **Wujie 14XA**, the AMD variant of the Wujie 14X (firmware identifies it as `WUJIE Series`, board `X4HP4NAL`) |
+| Processor | **AMD Ryzen 7 H 255** with Radeon 780M graphics (8 cores / 16 threads) |
+| BIOS / EC | N.1.10MRO18 |
+| System | CachyOS (Arch), GNOME on Wayland, kernel 7.3 |
+
+mechrevo.com/en sells the Wujie 14 line under the name **Forza** (its "Forza 14X Pro" page is `wujie-14-x-pro`), so this laptop may be listed or called a Forza
+depending on where it was bought. Which exact retail name goes with this unit's model number was not matched against those listings, and the charge-limit
+logic is only enabled on the BIOS above (see Safety).
 
 <p align="center">
-  <img src="docs/img/window.png" alt="mechctl window: power, fan and charge-limit controls, live RPM for both fans, a two-minute history and temperatures" width="420">
+  <img src="docs/img/window.png" alt="MechRevo Control window: power, fan and charge-limit controls, live RPM for both fans, a two-minute history and temperatures" width="420">
 </p>
 
 The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M = Max; S, B, P and C are reserved for future profiles), and the
@@ -18,8 +33,8 @@ The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M 
 | Crate | What |
 |---|---|
 | `crates/mech-core` | Shared types, sysfs readers, daemon client |
-| `crates/mechctl` | CLI and root daemon: EC access over `acpi_call`, fan profile, power profile, charge limit. JSON-lines API on `/run/mechctl/mechctl.sock` (group `wheel`) |
-| `crates/mechgui` | Tray icon (right-click menu) and an iced window. Manrope font embedded (OFL, see `assets/fonts/OFL.txt`) |
+| `crates/mechctl` | CLI and root daemon (`mechctl`): EC access over `acpi_call`, fan profile, power profile, charge limit. JSON-lines API on `/run/mechctl/mechctl.sock` (group `wheel`) |
+| `crates/mechgui` | Window and tray (`mechgui`): tray icon (right-click menu) and an iced window. Manrope font embedded (OFL, see `assets/fonts/OFL.txt`) |
 
 ## What it does
 

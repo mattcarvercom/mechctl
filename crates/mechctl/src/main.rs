@@ -9,7 +9,7 @@ use mech_core::{Request, SOCKET_PATH, Status, read_status, set_profile, status_a
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(version = mech_core::VERSION, about = "Mechrevo (Uniwill) laptop control")]
+#[command(version = mech_core::VERSION, about = "MechRevo Control (Mechanical Revolution Control): power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops")]
 struct Cli {
     /// Daemon socket.
     #[arg(long, global = true, default_value = SOCKET_PATH)]

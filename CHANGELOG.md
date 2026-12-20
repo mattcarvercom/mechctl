@@ -1,5 +1,7 @@
 # Changelog
 
+MechRevo Control (`mechctl`).
+
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). Builds that are not a clean tagged release
@@ -7,12 +9,14 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
-First version, being soak tested on a Mechrevo Wujie 14XA (board X4HP4NAL, BIOS N.1.10MRO18).
+## [0.1.0] - 2026-12-20
+
+First release of MechRevo Control (Mechanical Revolution Control), developed and run on a Mechrevo Wujie 14XA (board X4HP4NAL, BIOS N.1.10MRO18).
 
 ### Added
 - `mechctl` daemon and CLI: power profile (through power-profiles-daemon), fan profile (Auto / Max), battery charge limit (Off / 60 / 70 / 80 / 90 %).
 - Real RPM for both fans from the EC tachometer registers, read through `acpi_call` with no EC interrupt cost.
-- `mechgui`: tray icon (letter = fan profile, colour and 1-3 pips = power profile) and a themed window with live RPM, a two-minute history and an About page.
+- `mechgui`: tray icon (letter = fan profile, colour and 1-3 pips = power profile) and a themed window with live RPM, a two-minute history chart with RPM, temperature and time axes, and an About page.
 - Fail-safes: fans and charge gate are returned to the EC on any daemon exit, before suspend, and after errors; the fan profile never persists across restarts.
 - Version string in `--version`, the window footer, the About page and the daemon log; the GUI flags a daemon that is a different build.
 - Build, check and packaging scripts; CI and release workflows for GitHub Actions.

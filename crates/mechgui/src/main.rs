@@ -12,7 +12,7 @@ use mech_core::{Request, SOCKET_PATH, Status, set_profile, status_any};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // ---- look ------------------------------------------------------------------
 // Dark surfaces with one indigo accent and tight 4 px corners, after
@@ -42,7 +42,7 @@ const SEMI: Font = Font {
 
 fn app_theme() -> Theme {
     Theme::custom(
-        "mechctl".to_string(),
+        "MechRevo Control".to_string(),
         iced::theme::Palette {
             background: BG,
             text: TEXT,
@@ -119,6 +119,9 @@ enum Event {
     Done(Result<(), String>),
 }
 
+/// Display name. The repository, binaries and unit names stay `mechctl` / `mechgui`.
+const APP_NAME: &str = "MechRevo Control";
+const APP_EXPANDED: &str = "Mechanical Revolution Control";
 const GITHUB_URL: &str = "https://github.com/mattcarvercom";
 const VERSION: &str = mech_core::VERSION;
 
@@ -212,7 +215,7 @@ impl ksni::Tray for MechTray {
         "mechgui".into()
     }
     fn title(&self) -> String {
-        "mechctl".into()
+        APP_NAME.into()
     }
     fn icon_name(&self) -> String {
         String::new()
@@ -232,7 +235,7 @@ impl ksni::Tray for MechTray {
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: "mechctl".into(),
+            title: APP_NAME.into(),
             description: summary(&self.status),
             icon_name: String::new(),
             icon_pixmap: vec![],
@@ -366,10 +369,12 @@ impl ksni::Tray for MechTray {
 
 // ---- app -------------------------------------------------------------------
 
-const HISTORY: usize = 150;
+/// How much history the chart keeps and shows.
+const HISTORY_SECS: f32 = 120.0;
 
 #[derive(Clone, Copy)]
 struct Sample {
+    at: Instant,
     rpm: [Option<u32>; 2],
     cpu: Option<f32>,
 }
@@ -404,8 +409,8 @@ enum Message {
 
 fn window_settings() -> window::Settings {
     window::Settings {
-        size: iced::Size::new(560.0, 845.0),
-        min_size: Some(iced::Size::new(480.0, 845.0)),
+        size: iced::Size::new(560.0, 905.0),
+        min_size: Some(iced::Size::new(480.0, 905.0)),
         ..Default::default()
     }
 }
@@ -457,14 +462,21 @@ fn boot() -> (App, Task<Message>) {
 impl App {
     fn record(&mut self) {
         let rpm = |i: usize| self.status.fans.get(i).and_then(|f| f.rpm);
+        let now = Instant::now();
         let s = Sample {
+            at: now,
             rpm: [rpm(0), rpm(1)],
             cpu: cpu_temp(&self.status),
         };
-        if self.history.len() == HISTORY {
+        self.history.push_back(s);
+        // keep a little past the edge so the line leaves the chart cleanly
+        while self
+            .history
+            .front()
+            .is_some_and(|f| now.duration_since(f.at).as_secs_f32() > HISTORY_SECS + 5.0)
+        {
             self.history.pop_front();
         }
-        self.history.push_back(s);
     }
 
     fn sync_tray(&self) {
@@ -522,7 +534,7 @@ impl App {
                 match &r {
                     Err(e) => {
                         self.error = Some(e.clone());
-                        let _ = std::process::Command::new("notify-send").args(["mechgui", e]).spawn();
+                        let _ = std::process::Command::new("notify-send").args([APP_NAME, e]).spawn();
                     }
                     Ok(()) => self.error = None,
                 }
@@ -604,11 +616,7 @@ impl App {
             .unwrap_or_default();
         c = c.push(
             row![
-                column![
-                    text("mechctl").font(BOLD).size(22),
-                    text("Mechrevo Wujie 14XA").size(13).color(MUTED)
-                ]
-                .spacing(2),
+                column![text(APP_NAME).font(BOLD).size(22), text(APP_EXPANDED).size(13).color(MUTED)].spacing(2),
                 container(text(batt).size(13).color(MUTED))
                     .width(Length::Fill)
                     .align_x(Alignment::End),
@@ -690,10 +698,11 @@ impl App {
         // history
         let chart = canvas(Chart {
             history: self.history.iter().copied().collect(),
+            now: Instant::now(),
         })
         .width(Length::Fill)
-        .height(Length::Fixed(84.0));
-        c = c.push(card("Last two minutes", column![chart, legend()].spacing(6).into()));
+        .height(Length::Fixed(150.0));
+        c = c.push(card("Last two minutes", column![chart, legend()].spacing(4).into()));
 
         // temperatures
         let mut temps: Column<Message> = column![].spacing(6);
@@ -730,8 +739,8 @@ impl App {
         c = c.push(
             row![
                 text(match daemon_mismatch(st.version.as_deref()) {
-                    None => format!("mechctl {VERSION}"),
-                    Some(m) => format!("mechctl {VERSION}  ({m})"),
+                    None => format!("{APP_NAME} {VERSION}"),
+                    Some(m) => format!("{APP_NAME} {VERSION}  ({m})"),
                 })
                 .size(12)
                 .color(MUTED),
@@ -819,18 +828,20 @@ fn daemon_mismatch(daemon: Option<&str>) -> Option<String> {
 }
 
 fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
-    let mismatch = daemon_mismatch(daemon);
+    let mut title = column![
+        text(APP_NAME).font(BOLD).size(30),
+        text(APP_EXPANDED).size(14).color(MUTED),
+        text(format!("Version {VERSION}")).size(13).color(MUTED),
+    ]
+    .spacing(2);
+    // only take up room when there is something to say
+    if let Some(m) = daemon_mismatch(daemon) {
+        title = title.push(text(m).size(12).color(Color::from_rgb(0.9, 0.64, 0.24)));
+    }
     let body = column![
-        column![
-            text("mechctl").font(BOLD).size(30),
-            text(format!("Version {VERSION}")).size(13).color(MUTED),
-            text(mismatch.unwrap_or_default()).size(12).color(Color::from_rgb(0.9, 0.64, 0.24)),
-        ]
-        .spacing(2),
-        text(
-            "Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA."
-        )
-        .size(14),
+        title,
+        text("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA (AMD Ryzen 7 H 255).")
+            .size(14),
         card(
             "Author",
             column![
@@ -906,9 +917,9 @@ fn card<'a>(title: &str, body: Element<'a, Message>) -> Element<'a, Message> {
 
 fn legend<'a>() -> Element<'a, Message> {
     row![
-        text("● Fan 1 RPM").size(12).color(ACCENT),
-        text("● Fan 2 RPM").size(12).color(ACCENT_HI),
-        text("● CPU °C").size(12).color(WARM)
+        text("● Fan 1 RPM (left axis)").size(12).color(ACCENT),
+        text("● Fan 2 RPM (left axis)").size(12).color(ACCENT_HI),
+        text("● CPU °C (right axis)").size(12).color(WARM)
     ]
     .spacing(16)
     .into()
@@ -918,29 +929,89 @@ fn legend<'a>() -> Element<'a, Message> {
 
 struct Chart {
     history: Vec<Sample>,
+    now: Instant,
 }
 
-const RPM_MAX: f32 = 7000.0;
+/// Left axis (fan RPM) and right axis (CPU temperature), both drawn with four intervals
+/// so that one set of grid lines serves both.
+const RPM_MAX: f32 = 8000.0;
 const T_MIN: f32 = 20.0;
 const T_MAX: f32 = 100.0;
+const MARGIN_L: f32 = 46.0;
+const MARGIN_R: f32 = 40.0;
+const MARGIN_T: f32 = 8.0;
+const MARGIN_B: f32 = 20.0;
 
 impl<Msg> canvas::Program<Msg> for Chart {
     type State = ();
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
+        use iced::widget::text::Alignment as Align;
         let mut f = canvas::Frame::new(renderer, bounds.size());
         let (w, h) = (bounds.width, bounds.height);
-        f.fill_rectangle(Point::ORIGIN, bounds.size(), BG);
+        let (x0, x1, y0, y1) = (MARGIN_L, w - MARGIN_R, MARGIN_T, h - MARGIN_B);
+        f.fill_rectangle(Point::new(x0, y0), iced::Size::new(x1 - x0, y1 - y0), BG);
+
+        let label = |f: &mut canvas::Frame, text: String, at: Point, color: Color, align: Align, v: iced::alignment::Vertical| {
+            f.fill_text(canvas::Text {
+                content: text,
+                position: at,
+                color,
+                size: Pixels(11.0),
+                font: MANROPE,
+                align_x: align,
+                align_y: v,
+                ..Default::default()
+            });
+        };
+        let grid = canvas::Stroke::default().with_color(LINE).with_width(1.0);
+
+        // horizontal grid + both value axes
         for i in 0..=4 {
-            let y = h * i as f32 / 4.0;
-            f.stroke(
-                &canvas::Path::line(Point::new(0.0, y), Point::new(w, y)),
-                canvas::Stroke::default().with_color(LINE).with_width(1.0),
+            let frac = i as f32 / 4.0;
+            let y = y1 - (y1 - y0) * frac;
+            f.stroke(&canvas::Path::line(Point::new(x0, y), Point::new(x1, y)), grid);
+            label(
+                &mut f,
+                format!("{:.0}", RPM_MAX * frac),
+                Point::new(x0 - 6.0, y),
+                ACCENT_HI,
+                Align::Right,
+                iced::alignment::Vertical::Center,
+            );
+            label(
+                &mut f,
+                format!("{:.0}°", T_MIN + (T_MAX - T_MIN) * frac),
+                Point::new(x1 + 6.0, y),
+                WARM,
+                Align::Left,
+                iced::alignment::Vertical::Center,
             );
         }
-        let n = HISTORY as f32 - 1.0;
-        let x = |i: usize, len: usize| w * (HISTORY - len + i) as f32 / n;
-        let line = |f: &mut canvas::Frame, pts: Vec<Point>, color: Color| {
+
+        // vertical grid + time axis, in seconds before now
+        let x_at = |age: f32| x0 + (x1 - x0) * (1.0 - age / HISTORY_SECS);
+        for age in [120.0_f32, 90.0, 60.0, 30.0, 0.0] {
+            let x = x_at(age);
+            f.stroke(&canvas::Path::line(Point::new(x, y0), Point::new(x, y1)), grid);
+            let text = if age == 0.0 {
+                "now".to_string()
+            } else {
+                format!("-{}:{:02}", (age as u32) / 60, (age as u32) % 60)
+            };
+            let align = if age == HISTORY_SECS {
+                Align::Left
+            } else if age == 0.0 {
+                Align::Right
+            } else {
+                Align::Center
+            };
+            label(&mut f, text, Point::new(x, y1 + 4.0), MUTED, align, iced::alignment::Vertical::Top);
+        }
+
+        // series, positioned by when each sample was taken
+        let age = |s: &Sample| self.now.saturating_duration_since(s.at).as_secs_f32();
+        let series = |f: &mut canvas::Frame, pts: Vec<Point>, color: Color| {
             if pts.len() < 2 {
                 return;
             }
@@ -952,39 +1023,26 @@ impl<Msg> canvas::Program<Msg> for Chart {
             });
             f.stroke(&path, canvas::Stroke::default().with_color(color).with_width(2.0));
         };
-        let len = self.history.len();
+        let in_range = |s: &&Sample| age(s) <= HISTORY_SECS;
         for (k, color) in [(0usize, ACCENT), (1, ACCENT_HI)] {
             let pts = self
                 .history
                 .iter()
-                .enumerate()
-                .filter_map(|(i, s)| s.rpm[k].map(|r| Point::new(x(i, len), h - h * (r as f32 / RPM_MAX).clamp(0.0, 1.0))))
+                .filter(in_range)
+                .filter_map(|s| s.rpm[k].map(|r| Point::new(x_at(age(s)), y1 - (y1 - y0) * (r as f32 / RPM_MAX).clamp(0.0, 1.0))))
                 .collect();
-            line(&mut f, pts, color);
+            series(&mut f, pts, color);
         }
         let pts = self
             .history
             .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
+            .filter(in_range)
+            .filter_map(|s| {
                 s.cpu
-                    .map(|t| Point::new(x(i, len), h - h * ((t - T_MIN) / (T_MAX - T_MIN)).clamp(0.0, 1.0)))
+                    .map(|t| Point::new(x_at(age(s)), y1 - (y1 - y0) * ((t - T_MIN) / (T_MAX - T_MIN)).clamp(0.0, 1.0)))
             })
             .collect();
-        line(&mut f, pts, WARM);
-        for (label, frac) in [
-            (format!("{RPM_MAX:.0} rpm / {T_MAX:.0} °C"), 0.0),
-            (format!("0 rpm / {T_MIN:.0} °C"), 1.0),
-        ] {
-            f.fill_text(canvas::Text {
-                content: label,
-                position: Point::new(6.0, if frac == 0.0 { 3.0 } else { h - 16.0 }),
-                color: MUTED,
-                size: Pixels(11.0),
-                font: MANROPE,
-                ..Default::default()
-            });
-        }
+        series(&mut f, pts, WARM);
         vec![f.into_geometry()]
     }
 }
@@ -1052,7 +1110,7 @@ fn main() -> iced::Result {
     let _ = EVENTS_TX.set(tx);
     *EVENTS_RX.lock().unwrap() = Some(rx);
     iced::daemon(boot, App::update, App::view)
-        .title(|_: &App, _| "mechctl".to_string())
+        .title(|_: &App, _| APP_NAME.to_string())
         .subscription(App::subscription)
         .theme(|_: &App, _| app_theme())
         .font(include_bytes!("../assets/fonts/Manrope-regular.ttf").as_slice())
