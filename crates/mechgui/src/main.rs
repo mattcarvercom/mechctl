@@ -77,9 +77,13 @@ fn bar_style(color: Color) -> impl Fn(&Theme) -> progress_bar::Style {
 enum Event {
     Open,
     Quit,
+    About,
     /// A tray action finished (Ok) or failed (Err).
     Done(Result<(), String>),
 }
+
+const GITHUB_URL: &str = "https://github.com/mattcarvercom";
+const VERSION: &str = mech_core::VERSION;
 
 static EVENTS_RX: Mutex<Option<mpsc::UnboundedReceiver<Event>>> = Mutex::new(None);
 static EVENTS_TX: OnceLock<mpsc::UnboundedSender<Event>> = OnceLock::new();
@@ -234,6 +238,7 @@ impl ksni::Tray for MechTray {
         }
         v.push(MenuItem::Separator);
         v.push(StandardItem { label: "Open mechgui".into(), activate: Box::new(|_| send(Event::Open)), ..Default::default() }.into());
+        v.push(StandardItem { label: "About".into(), activate: Box::new(|_| send(Event::About)), ..Default::default() }.into());
         v.push(StandardItem { label: "Quit".into(), activate: Box::new(|_| send(Event::Quit)), ..Default::default() }.into());
         v
     }
@@ -256,6 +261,7 @@ struct App {
     busy: bool,
     error: Option<String>,
     tray: Option<Handle<MechTray>>,
+    about: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -268,6 +274,8 @@ enum Message {
     Applied(Result<Box<Status>, String>),
     Tray(Event),
     Opened,
+    ShowAbout(bool),
+    OpenLink(&'static str),
     Closed(window::Id),
     /// `--screenshot`: capture the window's own pixels and exit.
     Shot(window::Screenshot),
@@ -275,7 +283,7 @@ enum Message {
 }
 
 fn window_settings() -> window::Settings {
-    window::Settings { size: iced::Size::new(560.0, 820.0), min_size: Some(iced::Size::new(480.0, 820.0)), ..Default::default() }
+    window::Settings { size: iced::Size::new(560.0, 845.0), min_size: Some(iced::Size::new(480.0, 845.0)), ..Default::default() }
 }
 
 fn cpu_temp(st: &Status) -> Option<f32> {
@@ -289,7 +297,7 @@ fn boot() -> (App, Task<Message>) {
         .map_err(|e| eprintln!("mechgui: tray unavailable: {e} (GNOME needs an AppIndicator extension)"))
         .ok();
     let tray_only = std::env::args().any(|a| a == "--tray");
-    let mut app = App { status, history: VecDeque::new(), window: None, busy: false, error: None, tray };
+    let mut app = App { status, history: VecDeque::new(), window: None, busy: false, error: None, tray, about: arg_value("--page").as_deref() == Some("about") };
     app.record();
     let task = if tray_only {
         Task::none()
@@ -299,7 +307,8 @@ fn boot() -> (App, Task<Message>) {
         let open = t.map(|_| Message::Opened);
         if arg_value("--screenshot").is_some() {
             // give the window time to draw a few samples first
-            open.chain(blocking(|| std::thread::sleep(Duration::from_millis(3500))).map(|_| Message::TakeShot))
+            let ms = arg_value("--shot-delay").and_then(|v| v.parse::<f64>().ok()).map(|s| (s * 1000.0) as u64).unwrap_or(3500);
+            open.chain(blocking(move || std::thread::sleep(Duration::from_millis(ms))).map(|_| Message::TakeShot))
         } else {
             open
         }
@@ -379,6 +388,25 @@ impl App {
                 Self::fetch()
             }
             Message::Opened => Task::none(),
+            Message::ShowAbout(b) => {
+                self.about = b;
+                Task::none()
+            }
+            Message::OpenLink(url) => {
+                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                Task::none()
+            }
+            Message::Tray(Event::About) => {
+                self.about = true;
+                match self.window {
+                    Some(id) => window::gain_focus(id),
+                    None => {
+                        let (id, t) = window::open(window_settings());
+                        self.window = Some(id);
+                        t.map(|_| Message::Opened)
+                    }
+                }
+            }
             Message::TakeShot => match self.window {
                 Some(id) => window::screenshot(id).map(Message::Shot),
                 None => Task::none(),
@@ -413,6 +441,9 @@ impl App {
     }
 
     fn view(&self, _id: window::Id) -> Element<'_, Message> {
+        if self.about {
+            return about_view(self.status.version.as_deref());
+        }
         let st = &self.status;
         let mut c: Column<Message> = column![].spacing(10).padding(16);
 
@@ -512,6 +543,19 @@ impl App {
         }
         c = c.push(card("Temperatures", temps.into()));
 
+        c = c.push(
+            row![
+                text(match daemon_mismatch(st.version.as_deref()) {
+                    None => format!("mechctl {VERSION}"),
+                    Some(m) => format!("mechctl {VERSION}  ({m})"),
+                })
+                .size(12)
+                .color(MUTED),
+                container(button(text("About").size(12)).padding([4, 10]).style(link_style).on_press(Message::ShowAbout(true))).width(Length::Fill).align_x(Alignment::End),
+            ]
+            .align_y(Alignment::Center),
+        );
+
         container(scrollable(c)).width(Length::Fill).height(Length::Fill).style(root_style).into()
     }
 
@@ -544,6 +588,60 @@ impl App {
         }
         r.wrap().into()
     }
+}
+
+fn link_style(_: &Theme, status: button::Status) -> button::Style {
+    let color = if matches!(status, button::Status::Hovered | button::Status::Pressed) { ACCENT_HI } else { ACCENT };
+    button::Style { background: None, text_color: color, border: Border { color: Color::TRANSPARENT, width: 0.0, radius: RADIUS.into() }, ..Default::default() }
+}
+
+/// Empty when the daemon is the same build as this window.
+fn daemon_mismatch(daemon: Option<&str>) -> Option<String> {
+    match daemon {
+        Some(d) if d == VERSION => None,
+        Some(d) => Some(format!("daemon is {d}: restart mechctl.service to match")),
+        None => Some("daemon not running".into()),
+    }
+}
+
+fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
+    let mismatch = daemon_mismatch(daemon);
+    let body = column![
+        column![
+            text("mechctl").font(BOLD).size(30),
+            text(format!("Version {VERSION}")).size(13).color(MUTED),
+            text(mismatch.unwrap_or_default()).size(12).color(Color::from_rgb(0.9, 0.64, 0.24)),
+        ]
+        .spacing(2),
+        text("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA.").size(14),
+        card(
+            "Author",
+            column![
+                text("mattcarvercom").font(SEMI).size(16),
+                button(text("github.com/mattcarvercom").size(14)).padding([4, 0]).style(link_style).on_press(Message::OpenLink(GITHUB_URL)),
+            ]
+            .spacing(4)
+            .into()
+        ),
+        card(
+            "What it controls",
+            column![
+                text("Power profile: through power-profiles-daemon.").size(13),
+                text("Fans: the firmware's Auto curve, or Max (both fans 100%).").size(13),
+                text("Battery charge limit: holds the battery near 60 to 90% on AC.").size(13),
+            ]
+            .spacing(4)
+            .into()
+        ),
+        card(
+            "License and credits",
+            column![text("Apache-2.0.").size(13), text("Typeface: Manrope, SIL Open Font License 1.1, by the Manrope Project Authors.").size(13).color(MUTED), text("Colour accent after mechrevo.com. Not affiliated with Mechrevo.").size(13).color(MUTED)].spacing(4).into()
+        ),
+        button(text("Back").font(SEMI).size(14)).padding([8, 16]).style(seg_style(false)).on_press(Message::ShowAbout(false)),
+    ]
+    .spacing(12)
+    .padding(16);
+    container(body).width(Length::Fill).height(Length::Fill).style(root_style).into()
 }
 
 fn control_row<'a>(label: &str, body: Element<'a, Message>) -> Element<'a, Message> {

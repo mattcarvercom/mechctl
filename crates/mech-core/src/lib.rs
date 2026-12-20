@@ -6,11 +6,18 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+/// Version of this build: `0.1.0` for a clean tagged release, `0.1.0+g<hash>[.dirty]`
+/// otherwise (see build.rs).
+pub const VERSION: &str = env!("MECH_VERSION");
+
 /// Default daemon socket (the daemon's systemd unit has RuntimeDirectory=mechctl).
 pub const SOCKET_PATH: &str = "/run/mechctl/mechctl.sock";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Status {
+    /// Version of the daemon that produced this, so the GUI can tell it is stale after an upgrade.
+    #[serde(default)]
+    pub version: Option<String>,
     pub fans: Vec<Fan>,
     pub temps: Vec<Temp>,
     pub battery: Option<Battery>,
@@ -213,6 +220,12 @@ mod tests {
         let s = read_status(t.path());
         assert_eq!(s.temps.len(), 1);
         assert_eq!(s.temps[0].source, "k10temp");
+    }
+
+    #[test]
+    fn version_starts_with_the_crate_version() {
+        assert!(VERSION.starts_with(env!("CARGO_PKG_VERSION")), "{VERSION}");
+        assert!(!VERSION.contains(char::is_whitespace));
     }
 
     #[test]

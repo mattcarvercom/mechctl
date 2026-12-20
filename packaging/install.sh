@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build, install and enable mechctl (system daemon) and mechgui (user tray).
+# Install and enable mechctl (system daemon) and mechgui (user tray).
+# From a source checkout it builds first; from a release tarball (which has bin/) it installs the prebuilt binaries.
 # Usage: packaging/install.sh [--uninstall]
 set -eu
 cd "$(dirname "$0")/.."
@@ -18,8 +19,13 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-cargo build --release
-sudo install -m 755 target/release/mechctl target/release/mechgui /usr/local/bin/
+if [ -x bin/mechctl ] && [ -x bin/mechgui ]; then
+    BIN=bin
+else
+    cargo build --release --locked
+    BIN=target/release
+fi
+sudo install -m 755 "$BIN/mechctl" "$BIN/mechgui" /usr/local/bin/
 sudo install -m 644 packaging/mechctl.service /etc/systemd/system/mechctl.service
 sudo install -D -m 755 packaging/mechctl-sleep.sh /usr/lib/systemd/system-sleep/mechctl
 install -Dm 644 packaging/mechgui.service "$HOME/.config/systemd/user/mechgui.service"
@@ -33,3 +39,4 @@ sleep 2
 systemctl is-active mechctl.service
 systemctl --user is-active mechgui.service
 mechctl status
+mechctl --version

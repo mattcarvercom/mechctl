@@ -61,6 +61,7 @@ impl<E: Ec> Shared<E> {
 
     fn build_status(&self) -> Status {
         let mut st = read_status(Path::new(SYS));
+        st.version = Some(mech_core::VERSION.to_string());
         // hwmon has no fan driver here, so the EC is the source of truth.
         st.fans.clear();
         match fan::read_fans(&self.ec) {
@@ -210,7 +211,7 @@ pub fn run(socket: &Path, state_path: &Path) -> std::io::Result<()> {
         warnings.push(format!("fan control unavailable: {e} (is the acpi_call module loaded?)"));
     }
     let power = Power::detect();
-    eprintln!("mechctl: power backend {}", power.backend());
+    eprintln!("mechctl {}: power backend {}", mech_core::VERSION, power.backend());
     let saved: Saved = std::fs::read_to_string(state_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version").ok().map(|s| s.trim().to_string());
     let guard = Guard::new(bios.as_deref(), saved.charge.filter(|c| c.validate().is_ok()).unwrap_or_default());

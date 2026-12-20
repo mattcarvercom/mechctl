@@ -4,6 +4,17 @@ Small, purpose-built power, fan and battery control for Mechrevo (Uniwill EC) la
 Built and tested on a Mechrevo Wujie 14XA (board `X4HP4NAL`, BIOS N.1.10MRO18) on CachyOS/GNOME, to replace TUXEDO Control Center.
 Layout is modelled on z13ctl/z13gui.
 
+<p align="center">
+  <img src="docs/img/window.png" alt="mechctl window: power, fan and charge-limit controls, live RPM for both fans, a two-minute history and temperatures" width="420">
+</p>
+
+The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M = Max; S, B, P and C are reserved for future profiles), and the
+**power profile** is the tile colour (green = Power saver, indigo = Balanced, orange = Performance, grey = unknown) plus one to three pips along the bottom.
+
+<p align="center">
+  <img src="docs/img/tray-icons.png" alt="Tray tiles: letters A M S B P C across, power profiles down" width="360">
+</p>
+
 | Crate | What |
 |---|---|
 | `crates/mech-core` | Shared types, sysfs readers, daemon client |
@@ -29,11 +40,49 @@ mechgui [--tray]               (window and tray; --tray starts hidden)
 
 ## Install
 
-    packaging/install.sh             # build, install, enable the daemon and the tray
+From a source checkout (builds first), or from an unpacked release tarball (installs the prebuilt binaries):
+
+    packaging/install.sh             # install and enable the daemon and the tray
     packaging/install.sh --uninstall
 
 Needs `acpi_call` (the daemon loads it; keep `/etc/modules-load.d/acpi_call.conf`) and `power-profiles-daemon`. GNOME has no native tray:
 install an AppIndicator extension. Does not need TCC, `tuxedo_io` or any TUXEDO software.
+
+## Versioning
+
+One version, in the workspace `Cargo.toml` ([Semantic Versioning](https://semver.org/); changes are listed in `CHANGELOG.md`).
+Every build knows exactly what it is (`crates/mech-core/build.rs`):
+
+| Build | Reports |
+|---|---|
+| clean checkout of the tag `v0.1.0` | `0.1.0` |
+| any other commit | `0.1.0+g<short hash>` |
+| uncommitted changes to tracked files | `0.1.0+g<short hash>.dirty` |
+| source tarball without git | `0.1.0` |
+| `MECHCTL_BUILD_VERSION=x scripts/build.sh` | `x` (for packagers) |
+
+Shown by `mechctl --version`, the daemon's first log line, the window footer and the About page. The daemon reports its own version too, so the window says
+so when it is a different build from the daemon (for example after an upgrade where only one of them was restarted).
+
+## Building
+
+    scripts/check.sh     # rustfmt --check, clippy with warnings as errors, all tests (what CI runs)
+    scripts/build.sh     # release build + dist/mechctl-<version>-<arch>-linux.tar.gz and its .sha256
+
+Needs a recent stable Rust. The binaries link only libc, libgcc_s and libm: the Wayland, X11, Vulkan and xkbcommon libraries are loaded at runtime,
+so no `-dev` packages are needed to build. The release tarball holds `bin/`, `packaging/` (units and `install.sh`), the licence texts and the docs.
+
+## Releasing
+
+    scripts/bump-version.sh 0.2.0     # edits Cargo.toml and Cargo.lock, then prints the remaining steps
+    # move the [Unreleased] notes in CHANGELOG.md under the new version, then:
+    scripts/check.sh && git commit -am "Release 0.2.0" && git tag -a v0.2.0 -m "mechctl 0.2.0"
+    git push && git push origin v0.2.0
+
+`.github/workflows/ci.yml` runs `scripts/check.sh` and `scripts/build.sh` on every push and pull request. `.github/workflows/release.yml` runs when a `v*` tag is
+pushed: it refuses a tag that does not match the Cargo version, runs the checks, builds the tarball and attaches it and its checksum to a GitHub release.
+**These workflows are written but have not run yet**: the project has not been published yet, and they have only been
+syntax-checked, not run on GitHub Actions. Expect to fix a detail or two on the first run.
 
 ## Why only Auto and Max
 
@@ -58,6 +107,8 @@ EC reads and writes through `acpi_call` take ~0.1 ms and cost no EC interrupts. 
 running), about 3.5/s while a window polls at 1 Hz, against ~281/s for TCC.
 
 ## Known limits
+
+- Not affiliated with Mechrevo. The accent colour follows their site; the font is Manrope (OFL, embedded).
 
 - Tested on one machine. Fan and charge registers are specific to the Uniwill EC on this BIOS.
 - A real suspend/resume cycle has not been run; the hook and the resume detection were exercised separately.

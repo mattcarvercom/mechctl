@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, so build.rs can compute the version string
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # Both binaries link only libc/libgcc_s/libm (wayland, x11, vulkan are dlopen'ed at runtime),
+      # so no -dev packages are needed.
+      - name: fmt, clippy (warnings are errors), tests
+        run: scripts/check.sh
+      - name: package
+        run: scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mechctl-linux
+          path: dist/*
+          if-no-files-found: error
