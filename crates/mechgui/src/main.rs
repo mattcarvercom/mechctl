@@ -121,6 +121,8 @@ enum Event {
 
 /// Display name. The repository, binaries and unit names stay `mechctl` / `mechgui`.
 const APP_NAME: &str = "MechRevo Control";
+/// Window app id: must match packaging/mechgui.desktop (file name and StartupWMClass).
+const APP_ID: &str = "mechgui";
 const APP_EXPANDED: &str = "Mechanical Revolution Control";
 const GITHUB_URL: &str = "https://github.com/mattcarvercom";
 const VERSION: &str = mech_core::VERSION;
@@ -408,7 +410,15 @@ enum Message {
 }
 
 fn window_settings() -> window::Settings {
+    let icon = window::icon::from_rgba(icon::render_app(64), 64, 64).ok();
     window::Settings {
+        icon,
+        platform_specific: window::settings::PlatformSpecific {
+            // Wayland and X11 shells find the dock icon through the .desktop file of this name
+            // (packaging/mechgui.desktop).
+            application_id: APP_ID.to_string(),
+            ..Default::default()
+        },
         size: iced::Size::new(560.0, 905.0),
         min_size: Some(iced::Size::new(480.0, 905.0)),
         ..Default::default()
@@ -1060,6 +1070,49 @@ fn write_png(path: &str, w: u32, h: u32, rgba: &[u8]) -> Result<(), Box<dyn std:
     Ok(())
 }
 
+/// `--dump-app-icon DIR`: write the application icon (PNGs and the SVG) for packaging/icons.
+fn dump_app_icon(dir: &str) -> Result<(), Box<dyn std::error::Error>> {
+    for size in [16u32, 22, 24, 32, 48, 64, 128, 256, 512] {
+        let d = format!("{dir}/hicolor/{size}x{size}/apps");
+        std::fs::create_dir_all(&d)?;
+        write_png(&format!("{d}/{APP_ID}.png"), size, size, &icon::render_app(size))?;
+    }
+    let d = format!("{dir}/hicolor/scalable/apps");
+    std::fs::create_dir_all(&d)?;
+    std::fs::write(format!("{d}/{APP_ID}.svg"), icon::app_icon_svg())?;
+    Ok(())
+}
+
+/// One window/tray per login: a second `mechgui` (for example from the application launcher) asks
+/// the running one to show its window and exits. Returns true if this process should carry on.
+fn become_single_instance() -> bool {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return true;
+    };
+    let path = std::path::Path::new(&dir).join("mechgui.sock");
+    if let Ok(mut s) = UnixStream::connect(&path) {
+        let _ = s.write_all(b"open\n");
+        return false;
+    }
+    let _ = std::fs::remove_file(&path); // stale socket from a crashed instance
+    match UnixListener::bind(&path) {
+        Ok(l) => {
+            std::thread::spawn(move || {
+                for c in l.incoming().flatten() {
+                    let mut line = String::new();
+                    if BufReader::new(c).read_line(&mut line).is_ok() && line.trim() == "open" {
+                        send(Event::Open);
+                    }
+                }
+            });
+            true
+        }
+        Err(_) => true,
+    }
+}
+
 /// `--dump-icons FILE`: a contact sheet of the tray tiles (rows: power profiles, columns: fan letters).
 fn dump_icons(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let letters = ['A', 'M', 'S', 'B', 'P', 'C'];
@@ -1102,13 +1155,32 @@ fn tray_events() -> impl iced::futures::Stream<Item = Message> {
 }
 
 fn main() -> iced::Result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("{APP_NAME} {VERSION}");
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--page about], --dump-icons FILE, --dump-app-icon DIR"
+        );
+        return Ok(());
+    }
     if let Some(p) = arg_value("--dump-icons") {
         dump_icons(&p).expect("write icon sheet");
+        return Ok(());
+    }
+    if let Some(p) = arg_value("--dump-app-icon") {
+        dump_app_icon(&p).expect("write app icon");
         return Ok(());
     }
     let (tx, rx) = mpsc::unbounded();
     let _ = EVENTS_TX.set(tx);
     *EVENTS_RX.lock().unwrap() = Some(rx);
+    // the developer capture switches must be able to run next to the real instance
+    if arg_value("--screenshot").is_none() && !become_single_instance() {
+        return Ok(());
+    }
     iced::daemon(boot, App::update, App::view)
         .title(|_: &App, _| APP_NAME.to_string())
         .subscription(App::subscription)

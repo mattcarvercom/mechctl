@@ -1,3 +1,5 @@
+<img src="packaging/icons/hicolor/256x256/apps/mechgui.png" alt="" width="96" align="right">
+
 # MechRevo Control
 
 **MechRevo Control** (short for *Mechanical Revolution Control*; the repository, CLI and daemon are called `mechctl`, the window and tray `mechgui`)
@@ -62,6 +64,13 @@ From a source checkout (builds first), or from an unpacked release tarball (inst
 
 Needs `acpi_call` (the daemon loads it; keep `/etc/modules-load.d/acpi_call.conf`) and `power-profiles-daemon`. GNOME has no native tray:
 install an AppIndicator extension. Does not need TCC, `tuxedo_io` or any TUXEDO software.
+
+## Application icon
+
+The window and launcher icon is a fan on the accent-coloured tile, drawn in code (`crates/mechgui/src/icon.rs`) so the PNGs and the SVG come from the same geometry:
+`mechgui --dump-app-icon packaging/icons` regenerates `packaging/icons/hicolor/*`. The shell finds it through `packaging/mechgui.desktop`, which `install.sh` puts in
+`/usr/share/applications` next to the icons; the window's app id (`mechgui`) must match that file's name and `StartupWMClass`, or the dock falls back to a generic icon.
+Launching `mechgui` again (for example from the application menu) shows the existing window instead of starting a second copy.
 
 ## Versioning
 

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=MechRevo Control
+GenericName=Laptop power, fan and battery control
+Comment=Power profile, fans and battery charge limit for Mechrevo laptops
+Exec=/usr/local/bin/mechgui
+Icon=mechgui
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=mechrevo;fan;power;battery;charge;rpm;
+StartupNotify=true
+# Must equal the window's app id (APP_ID in crates/mechgui/src/main.rs) so the shell shows this icon on the window.
+StartupWMClass=mechgui

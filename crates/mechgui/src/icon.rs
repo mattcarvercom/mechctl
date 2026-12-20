@@ -168,6 +168,99 @@ pub fn power_color(profile: Option<&str>) -> [u8; 3] {
     }
 }
 
+// ---- application icon --------------------------------------------------------
+
+const APP_BG: [u8; 3] = [0x5e, 0x5a, 0xe4];
+const APP_BLADES: usize = 4;
+/// Half stroke width of a blade and hub radius, in unit coordinates.
+const BLADE_HALF_W: f32 = 0.056;
+const HUB_R: f32 = 0.078;
+
+/// The fan blades as polylines in unit coordinates (centre 0.5, 0.5): each sweeps out from the hub
+/// and bends, which reads as rotation. The SVG and the PNGs are both made from these points.
+pub fn fan_blades() -> Vec<Vec<(f32, f32)>> {
+    (0..APP_BLADES)
+        .map(|k| {
+            let a0 = std::f32::consts::TAU * k as f32 / APP_BLADES as f32;
+            (0..=28)
+                .map(|i| {
+                    let t = i as f32 / 28.0;
+                    // start clear of the hub so it reads as a separate centre
+                    let r = 0.17 + 0.23 * t;
+                    let a = a0 + 0.95 * t * t + 0.6 * t;
+                    (0.5 + r * a.cos(), 0.5 + r * a.sin())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Render the application icon as straight (non-premultiplied) RGBA, `size` x `size`.
+pub fn render_app(size: u32) -> Vec<u8> {
+    const SS: u32 = 4;
+    let blades = fan_blades();
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for py in 0..size {
+        for px in 0..size {
+            let (mut tile, mut ink) = (0u32, 0u32);
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let x = (px as f32 + (sx as f32 + 0.5) / SS as f32) / size as f32;
+                    let y = (py as f32 + (sy as f32 + 0.5) / SS as f32) / size as f32;
+                    if !in_tile(x, y, 0.22) {
+                        continue;
+                    }
+                    tile += 1;
+                    let hub = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt() <= HUB_R;
+                    if hub
+                        || blades
+                            .iter()
+                            .any(|b| b.windows(2).any(|w| dist_to_segment((x, y), w[0], w[1]) <= BLADE_HALF_W))
+                    {
+                        ink += 1;
+                    }
+                }
+            }
+            let a = (tile * 255 / (SS * SS)) as u8;
+            let w = ink * 255 / tile.max(1);
+            let mix = |c: u8| ((c as u32 * (255 - w) + 255 * w) / 255) as u8;
+            out.extend_from_slice(&[mix(APP_BG[0]), mix(APP_BG[1]), mix(APP_BG[2]), a]);
+        }
+    }
+    out
+}
+
+/// The same icon as a scalable SVG (512 x 512 viewBox), for the icon theme and the README.
+pub fn app_icon_svg() -> String {
+    let u = 512.0_f32;
+    let mut s = String::new();
+    s.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {u} {u}\" width=\"{u}\" height=\"{u}\">\n  <title>MechRevo Control</title>\n"
+    ));
+    s.push_str(&format!(
+        "  <rect width=\"{u}\" height=\"{u}\" rx=\"{:.1}\" fill=\"#{:02x}{:02x}{:02x}\"/>\n",
+        0.22 * u,
+        APP_BG[0],
+        APP_BG[1],
+        APP_BG[2]
+    ));
+    s.push_str(&format!(
+        "  <g fill=\"none\" stroke=\"#ffffff\" stroke-width=\"{:.1}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n",
+        BLADE_HALF_W * 2.0 * u
+    ));
+    for b in fan_blades() {
+        let pts: Vec<String> = b.iter().map(|(x, y)| format!("{:.1},{:.1}", x * u, y * u)).collect();
+        s.push_str(&format!("    <polyline points=\"{}\"/>\n", pts.join(" ")));
+    }
+    s.push_str("  </g>\n");
+    s.push_str(&format!(
+        "  <circle cx=\"{0:.1}\" cy=\"{0:.1}\" r=\"{1:.1}\" fill=\"#ffffff\"/>\n</svg>\n",
+        0.5 * u,
+        HUB_R * u
+    ));
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +326,30 @@ mod tests {
             ),
             (1, 2, 3, 0)
         );
+    }
+
+    #[test]
+    fn app_icon_is_a_rounded_indigo_tile_with_a_white_fan() {
+        let b = render_app(64);
+        assert_eq!(b.len(), 64 * 64 * 4);
+        assert_eq!(b[3], 0, "corner is transparent");
+        let at = |x: usize, y: usize| &b[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
+        assert_eq!(at(32, 32), [255, 255, 255, 255], "the hub is white");
+        // near the top-left corner, inside the rounded tile and further from the centre than any blade reaches
+        assert_eq!(at(6, 6), [0x5e, 0x5a, 0xe4, 255], "plain tile area is the accent colour");
+        let white = b
+            .chunks(4)
+            .filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240 && p[3] == 255)
+            .count();
+        assert!(white > 300, "blades are drawn ({white} px)");
+    }
+
+    #[test]
+    fn app_icon_svg_matches_the_geometry() {
+        let svg = app_icon_svg();
+        assert_eq!(svg.matches("<polyline").count(), fan_blades().len());
+        assert!(svg.contains("#5e5ae4") && svg.contains("viewBox=\"0 0 512 512\""));
+        assert!(svg.trim_end().ends_with("</svg>"));
     }
 
     #[test]

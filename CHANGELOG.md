@@ -19,4 +19,5 @@ First release of MechRevo Control (Mechanical Revolution Control), developed and
 - `mechgui`: tray icon (letter = fan profile, colour and 1-3 pips = power profile) and a themed window with live RPM, a two-minute history chart with RPM, temperature and time axes, and an About page.
 - Fail-safes: fans and charge gate are returned to the EC on any daemon exit, before suspend, and after errors; the fan profile never persists across restarts.
 - Version string in `--version`, the window footer, the About page and the daemon log; the GUI flags a daemon that is a different build.
+- Application icon (a fan on the accent tile) with a desktop entry, so the dock and launcher show it; a second `mechgui` shows the running window instead of starting another; `--help` and `--version`.
 - Build, check and packaging scripts; CI and release workflows for GitHub Actions.
