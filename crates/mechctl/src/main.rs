@@ -62,7 +62,12 @@ fn print_status(st: &Status) {
         println!("batt {}%  {}", b.percent, b.status);
     }
     if let Some(c) = &st.charge {
-        println!("charge limit  {} at {}%{}", if c.enabled { "on" } else { "off" }, c.limit, if c.holding { "  (holding)" } else { "" });
+        println!(
+            "charge limit  {} at {}%{}",
+            if c.enabled { "on" } else { "off" },
+            c.limit,
+            if c.holding { "  (holding)" } else { "" }
+        );
     }
     match &st.fan_profile {
         Some(p) => println!("fan profile   {p}   (available: {})", st.fan_profiles.join(", ")),
@@ -103,20 +108,38 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         Cmd::Charge { value } => charge_cmd(sock, value),
-        Cmd::Fan { name } => profile_cmd(sock, name, |n| Request::SetFanProfile { name: n }, |s| (&s.fan_profile, &s.fan_profiles)),
-        Cmd::Power { name } => profile_cmd(sock, name, |n| Request::SetPowerProfile { name: n }, |s| (&s.power_profile, &s.power_profiles)),
+        Cmd::Fan { name } => profile_cmd(
+            sock,
+            name,
+            |n| Request::SetFanProfile { name: n },
+            |s| (&s.fan_profile, &s.fan_profiles),
+        ),
+        Cmd::Power { name } => profile_cmd(
+            sock,
+            name,
+            |n| Request::SetPowerProfile { name: n },
+            |s| (&s.power_profile, &s.power_profiles),
+        ),
     }
 }
 
 fn charge_cmd(sock: &Path, value: Option<String>) -> Result<(), String> {
-    let cur = mech_core::query_daemon(sock).map_err(|e| format!("daemon not reachable: {e}"))?.charge;
+    let cur = mech_core::query_daemon(sock)
+        .map_err(|e| format!("daemon not reachable: {e}"))?
+        .charge;
     let st = match value.as_deref() {
         None => cur,
         Some(v) => {
             let limit = cur.as_ref().map(|c| c.limit).unwrap_or(80);
             let req = match v {
                 "off" => Request::SetChargeLimit { enabled: false, limit },
-                n => Request::SetChargeLimit { enabled: true, limit: n.trim_end_matches('%').parse().map_err(|_| format!("'{v}' is not a percentage or 'off'"))? },
+                n => Request::SetChargeLimit {
+                    enabled: true,
+                    limit: n
+                        .trim_end_matches('%')
+                        .parse()
+                        .map_err(|_| format!("'{v}' is not a percentage or 'off'"))?,
+                },
             };
             set_profile(sock, req)?.charge
         }

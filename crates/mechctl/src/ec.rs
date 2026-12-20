@@ -25,7 +25,10 @@ pub struct AcpiCall {
 
 impl Default for AcpiCall {
     fn default() -> Self {
-        AcpiCall { call: ACPI_CALL.into(), lock: LOCK_FILE.into() }
+        AcpiCall {
+            call: ACPI_CALL.into(),
+            lock: LOCK_FILE.into(),
+        }
     }
 }
 
@@ -34,7 +37,10 @@ pub fn parse_reply(raw: &str) -> io::Result<u8> {
     let s = raw.replace('\0', "");
     let s = s.trim();
     if s.starts_with("Error") || s.is_empty() {
-        return Err(io::Error::other(format!("acpi_call: {}", if s.is_empty() { "empty reply" } else { s })));
+        return Err(io::Error::other(format!(
+            "acpi_call: {}",
+            if s.is_empty() { "empty reply" } else { s }
+        )));
     }
     u8::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|_| io::Error::other(format!("acpi_call: unexpected reply '{s}'")))
 }

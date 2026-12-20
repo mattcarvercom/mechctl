@@ -54,7 +54,11 @@ impl Default for Setting {
 
 impl Setting {
     pub fn validate(&self) -> Result<(), String> {
-        if (MIN_LIMIT..=100).contains(&self.limit) { Ok(()) } else { Err(format!("charge limit must be {MIN_LIMIT}..100, got {}", self.limit)) }
+        if (MIN_LIMIT..=100).contains(&self.limit) {
+            Ok(())
+        } else {
+            Err(format!("charge limit must be {MIN_LIMIT}..100, got {}", self.limit))
+        }
     }
 }
 
@@ -74,10 +78,20 @@ impl Guard {
     pub fn new(bios: Option<&str>, setting: Setting) -> Self {
         let unsupported = match bios {
             Some(EXPECT_BIOS) => None,
-            Some(other) => Some(format!("BIOS {other} is not the validated {EXPECT_BIOS}; EC behaviour is unverified, so the charge limit is off")),
+            Some(other) => Some(format!(
+                "BIOS {other} is not the validated {EXPECT_BIOS}; EC behaviour is unverified, so the charge limit is off"
+            )),
             None => Some("BIOS version unreadable; the charge limit is off".to_string()),
         };
-        Guard { setting, unsupported, errors: 0, fault: None, expect: None, note: None, holding: false }
+        Guard {
+            setting,
+            unsupported,
+            errors: 0,
+            fault: None,
+            expect: None,
+            note: None,
+            holding: false,
+        }
     }
 
     pub fn setting(&self) -> Setting {
@@ -90,7 +104,11 @@ impl Guard {
             limit: self.setting.limit,
             supported: self.unsupported.is_none(),
             holding: self.holding,
-            note: self.unsupported.clone().or_else(|| self.fault.clone()).or_else(|| self.note.clone()),
+            note: self
+                .unsupported
+                .clone()
+                .or_else(|| self.fault.clone())
+                .or_else(|| self.note.clone()),
         }
     }
 
@@ -160,10 +178,10 @@ impl Guard {
             return Ok(());
         }
         self.note = None;
-        if let Some(exp) = self.expect.take() {
-            if st != exp {
-                return Err(format!("EC state write did not take effect (wanted {exp:#04x}, reads {st:#04x})"));
-            }
+        if let Some(exp) = self.expect.take()
+            && st != exp
+        {
+            return Err(format!("EC state write did not take effect (wanted {exp:#04x}, reads {st:#04x})"));
         }
         if cap < 0 {
             return Err("battery capacity unreadable".into());
@@ -175,7 +193,10 @@ impl Guard {
         if want != st {
             ec.write(REG_STATE, want).map_err(io)?;
             self.expect = Some(want);
-            eprintln!("mechctl: charge limit: ac={} charge={cap}% state {st:#04x} -> {want:#04x}", ac as u8);
+            eprintln!(
+                "mechctl: charge limit: ac={} charge={cap}% state {st:#04x} -> {want:#04x}",
+                ac as u8
+            );
         }
         self.holding = want == HOLD;
         Ok(())

@@ -10,11 +10,44 @@ type P = (f32, f32);
 fn glyph(c: char) -> &'static [&'static [P]] {
     match c {
         'A' => &[&[(0.0, 1.0), (0.5, 0.0), (1.0, 1.0)], &[(0.2, 0.68), (0.8, 0.68)]],
-        'S' => &[&[(0.95, 0.15), (0.75, 0.02), (0.3, 0.02), (0.05, 0.2), (0.1, 0.42), (0.5, 0.5), (0.9, 0.6), (0.95, 0.8), (0.7, 0.98), (0.25, 0.98), (0.05, 0.85)]],
-        'B' => &[&[(0.05, 0.0), (0.05, 1.0)], &[(0.05, 0.0), (0.6, 0.0), (0.9, 0.12), (0.9, 0.38), (0.6, 0.5), (0.05, 0.5)], &[(0.6, 0.5), (0.95, 0.62), (0.95, 0.88), (0.65, 1.0), (0.05, 1.0)]],
-        'P' => &[&[(0.05, 1.0), (0.05, 0.0), (0.6, 0.0), (0.92, 0.13), (0.92, 0.4), (0.6, 0.53), (0.05, 0.53)]],
+        'S' => &[&[
+            (0.95, 0.15),
+            (0.75, 0.02),
+            (0.3, 0.02),
+            (0.05, 0.2),
+            (0.1, 0.42),
+            (0.5, 0.5),
+            (0.9, 0.6),
+            (0.95, 0.8),
+            (0.7, 0.98),
+            (0.25, 0.98),
+            (0.05, 0.85),
+        ]],
+        'B' => &[
+            &[(0.05, 0.0), (0.05, 1.0)],
+            &[(0.05, 0.0), (0.6, 0.0), (0.9, 0.12), (0.9, 0.38), (0.6, 0.5), (0.05, 0.5)],
+            &[(0.6, 0.5), (0.95, 0.62), (0.95, 0.88), (0.65, 1.0), (0.05, 1.0)],
+        ],
+        'P' => &[&[
+            (0.05, 1.0),
+            (0.05, 0.0),
+            (0.6, 0.0),
+            (0.92, 0.13),
+            (0.92, 0.4),
+            (0.6, 0.53),
+            (0.05, 0.53),
+        ]],
         'M' => &[&[(0.05, 1.0), (0.05, 0.0), (0.5, 0.62), (0.95, 0.0), (0.95, 1.0)]],
-        'C' => &[&[(0.95, 0.15), (0.7, 0.02), (0.3, 0.02), (0.05, 0.22), (0.05, 0.78), (0.3, 0.98), (0.7, 0.98), (0.95, 0.85)]],
+        'C' => &[&[
+            (0.95, 0.15),
+            (0.7, 0.02),
+            (0.3, 0.02),
+            (0.05, 0.22),
+            (0.05, 0.78),
+            (0.3, 0.98),
+            (0.7, 0.98),
+            (0.95, 0.85),
+        ]],
         _ => &[&[(0.2, 0.5), (0.8, 0.5)]], // "-" for unknown
     }
 }
@@ -22,7 +55,11 @@ fn glyph(c: char) -> &'static [&'static [P]] {
 fn dist_to_segment(p: P, a: P, b: P) -> f32 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len2 = dx * dx + dy * dy;
-    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
+    let t = if len2 == 0.0 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+    };
     let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
     ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt()
 }
@@ -92,7 +129,7 @@ pub fn render(size: u32, letter: char, bg: [u8; 3], level: u8) -> Vec<u8> {
             let n = SS * SS;
             let alpha = (tile * 255 / n) as u8;
             // letter coverage blends white over the background colour
-            let w = if tile == 0 { 0 } else { ink / tile };
+            let w = ink.checked_div(tile).unwrap_or(0);
             let mix = |c: u8| ((c as u32 * (255 - w) + 255 * w) / 255) as u8;
             out.extend_from_slice(&[alpha, mix(bg[0]), mix(bg[1]), mix(bg[2])]);
         }
@@ -157,7 +194,10 @@ mod tests {
         // a point inside the tile away from the glyph and the pips
         let p = px(&b, 64, 6, 32);
         assert_eq!(&p[1..], &bg, "plain tile area shows the power colour");
-        let white = b.chunks(4).filter(|c| c[1] > 240 && c[2] > 240 && c[3] > 240 && c[0] == 255).count();
+        let white = b
+            .chunks(4)
+            .filter(|c| c[1] > 240 && c[2] > 240 && c[3] > 240 && c[0] == 255)
+            .count();
         assert!(white > 60, "letter pixels present ({white})");
     }
 
@@ -174,12 +214,25 @@ mod tests {
     #[test]
     fn power_is_shown_as_pips_as_well_as_colour() {
         // same colour and letter: only the pip count differs, and more pips = more ink
-        let ink = |lvl| render(64, 'A', [0x5e, 0x5a, 0xe4], lvl).chunks(4).filter(|p| p[1] > 200 && p[2] > 200 && p[3] > 230).count();
+        let ink = |lvl| {
+            render(64, 'A', [0x5e, 0x5a, 0xe4], lvl)
+                .chunks(4)
+                .filter(|p| p[1] > 200 && p[2] > 200 && p[3] > 230)
+                .count()
+        };
         let (a, b, c) = (ink(1), ink(2), ink(3));
         assert!(a < b && b < c, "pip ink grows with the level: {a} {b} {c}");
         let sheet: std::collections::HashSet<_> = (0..=3).map(|l| render(22, 'A', [0x5e, 0x5a, 0xe4], l)).collect();
         assert_eq!(sheet.len(), 4, "each level is visibly different even at 22 px");
-        assert_eq!((power_level(Some("power-saver")), power_level(Some("balanced")), power_level(Some("performance")), power_level(None)), (1, 2, 3, 0));
+        assert_eq!(
+            (
+                power_level(Some("power-saver")),
+                power_level(Some("balanced")),
+                power_level(Some("performance")),
+                power_level(None)
+            ),
+            (1, 2, 3, 0)
+        );
     }
 
     #[test]

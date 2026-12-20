@@ -2,7 +2,7 @@ use crate::charge::{Guard, Setting};
 use crate::ec::{AcpiCall, Ec};
 use crate::fan;
 use crate::power::Power;
-use mech_core::{read_status, Fan, Request, Response, Status};
+use mech_core::{Fan, Request, Response, Status, read_status};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -42,7 +42,11 @@ struct Shared<E: Ec> {
 /// External power is inferred from the battery status rather than `AC0/online`:
 /// that sysfs read costs ~11 EC interrupts per read, the battery files ~1.
 fn read_power() -> (bool, i32) {
-    let rd = |f: &str| std::fs::read_to_string(format!("/sys/class/power_supply/BAT0/{f}")).ok().map(|s| s.trim().to_string());
+    let rd = |f: &str| {
+        std::fs::read_to_string(format!("/sys/class/power_supply/BAT0/{f}"))
+            .ok()
+            .map(|s| s.trim().to_string())
+    };
     let cap = rd("capacity").and_then(|c| c.parse().ok()).unwrap_or(-1);
     let ac = !matches!(rd("status").as_deref(), Some("Discharging") | None);
     (ac, cap)
@@ -50,7 +54,10 @@ fn read_power() -> (bool, i32) {
 
 impl<E: Ec> Shared<E> {
     fn save(&self) {
-        let s = Saved { power_profile: self.power.get(), charge: Some(self.charge.lock().unwrap().setting()) };
+        let s = Saved {
+            power_profile: self.power.get(),
+            charge: Some(self.charge.lock().unwrap().setting()),
+        };
         if let Some(dir) = self.state_path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -67,7 +74,11 @@ impl<E: Ec> Shared<E> {
         match fan::read_fans(&self.ec) {
             Ok(f) => {
                 for (i, r) in f.iter().enumerate() {
-                    st.fans.push(Fan { label: format!("Fan {}", i + 1), rpm: Some(r.rpm), percent: Some(r.percent) });
+                    st.fans.push(Fan {
+                        label: format!("Fan {}", i + 1),
+                        rpm: Some(r.rpm),
+                        percent: Some(r.percent),
+                    });
                 }
             }
             Err(e) => st.warnings.push(format!("cannot read fans: {e}")),
@@ -89,10 +100,10 @@ impl<E: Ec> Shared<E> {
 
     fn status(&self) -> Status {
         let mut c = self.cache.lock().unwrap();
-        if let Some((at, st)) = c.as_ref() {
-            if at.elapsed() < STATUS_TTL {
-                return st.clone();
-            }
+        if let Some((at, st)) = c.as_ref()
+            && at.elapsed() < STATUS_TTL
+        {
+            return st.clone();
         }
         let st = self.build_status();
         *c = Some((Instant::now(), st.clone()));
@@ -118,9 +129,15 @@ impl<E: Ec> Shared<E> {
         match result {
             Ok(()) => {
                 *self.cache.lock().unwrap() = None;
-                Response { error: None, status: Some(self.status()) }
+                Response {
+                    error: None,
+                    status: Some(self.status()),
+                }
             }
-            Err(e) => Response { error: Some(e), status: None },
+            Err(e) => Response {
+                error: Some(e),
+                status: None,
+            },
         }
     }
 
@@ -154,7 +171,13 @@ fn serve<E: Ec + Send + Sync + 'static>(sh: Arc<Shared<E>>, mut s: UnixStream) {
             let changed = !matches!(r, Request::Status);
             (sh.handle(r), changed)
         }
-        Err(e) => (Response { error: Some(format!("bad request: {e}")), status: None }, false),
+        Err(e) => (
+            Response {
+                error: Some(format!("bad request: {e}")),
+                status: None,
+            },
+            false,
+        ),
     };
     if changed && reply.error.is_none() {
         sh.save();
@@ -190,7 +213,7 @@ fn suspended_secs() -> f64 {
 }
 
 fn secure_socket(socket: &Path) {
-    use nix::unistd::{chown, Group};
+    use nix::unistd::{Group, chown};
     match Group::from_name(GROUP) {
         Ok(Some(g)) => {
             let _ = chown(socket, None, Some(g.gid));
@@ -212,20 +235,33 @@ pub fn run(socket: &Path, state_path: &Path) -> std::io::Result<()> {
     }
     let power = Power::detect();
     eprintln!("mechctl {}: power backend {}", mech_core::VERSION, power.backend());
-    let saved: Saved = std::fs::read_to_string(state_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version").ok().map(|s| s.trim().to_string());
+    let saved: Saved = std::fs::read_to_string(state_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version")
+        .ok()
+        .map(|s| s.trim().to_string());
     let guard = Guard::new(bios.as_deref(), saved.charge.filter(|c| c.validate().is_ok()).unwrap_or_default());
     if let Some(why) = guard.status().note {
         eprintln!("mechctl: {why}");
     }
-    let sh = Arc::new(Shared { ec, power, state_path: state_path.to_path_buf(), desired: Mutex::new("Auto".into()), warnings: Mutex::new(warnings), cache: Mutex::new(None), charge: Mutex::new(guard) });
+    let sh = Arc::new(Shared {
+        ec,
+        power,
+        state_path: state_path.to_path_buf(),
+        desired: Mutex::new("Auto".into()),
+        warnings: Mutex::new(warnings),
+        cache: Mutex::new(None),
+        charge: Mutex::new(guard),
+    });
     sh.poll_charge();
 
     // Restore the power profile the user last chose.
-    if let Some(p) = saved.power_profile {
-        if let Err(e) = sh.power.set(&p) {
-            sh.warnings.lock().unwrap().push(format!("could not restore power profile: {e}"));
-        }
+    if let Some(p) = saved.power_profile
+        && let Err(e) = sh.power.set(&p)
+    {
+        sh.warnings.lock().unwrap().push(format!("could not restore power profile: {e}"));
     }
 
     // Shut down cleanly: fans back to the EC.
@@ -263,7 +299,7 @@ pub fn run(socket: &Path, state_path: &Path) -> std::io::Result<()> {
                 }
                 sh.enforce();
                 n += 1;
-                if n % 10 == 0 {
+                if n.is_multiple_of(10) {
                     sh.poll_charge();
                 }
                 notify("WATCHDOG=1");
@@ -290,12 +326,28 @@ mod tests {
     use crate::fan::tests::MockEc;
 
     fn shared(ec: MockEc) -> Shared<MockEc> {
-        Shared { ec, power: Power::None, state_path: "/nonexistent/state.json".into(), desired: Mutex::new("Auto".into()), warnings: Mutex::new(vec![]), cache: Mutex::new(None), charge: Mutex::new(Guard::new(Some(charge::EXPECT_BIOS), Setting::default())) }
+        Shared {
+            ec,
+            power: Power::None,
+            state_path: "/nonexistent/state.json".into(),
+            desired: Mutex::new("Auto".into()),
+            warnings: Mutex::new(vec![]),
+            cache: Mutex::new(None),
+            charge: Mutex::new(Guard::new(Some(charge::EXPECT_BIOS), Setting::default())),
+        }
     }
 
     #[test]
     fn status_reports_real_rpm_for_both_fans_and_the_profile() {
-        let sh = shared(MockEc::with(&[(0x464, 0x0C), (0x465, 0x80), (0x75B, 100), (0x46C, 0x0B), (0x46D, 0xB8), (0x75C, 90), (fan::REG_MODE, 0x40)]));
+        let sh = shared(MockEc::with(&[
+            (0x464, 0x0C),
+            (0x465, 0x80),
+            (0x75B, 100),
+            (0x46C, 0x0B),
+            (0x46D, 0xB8),
+            (0x75C, 90),
+            (fan::REG_MODE, 0x40),
+        ]));
         let st = sh.build_status();
         assert_eq!(st.fans.len(), 2);
         assert_eq!(st.fans[0].rpm, Some(3200));
@@ -337,7 +389,11 @@ mod tests {
         assert!(r.error.is_none(), "{:?}", r.error);
         let c = r.status.unwrap().charge.unwrap();
         assert!(!c.enabled && !c.holding && c.supported);
-        assert_eq!(sh.ec.read(charge::REG_STATE).unwrap(), charge::NORMAL, "turning it off released the hold");
+        assert_eq!(
+            sh.ec.read(charge::REG_STATE).unwrap(),
+            charge::NORMAL,
+            "turning it off released the hold"
+        );
         let bad = sh.handle(Request::SetChargeLimit { enabled: true, limit: 30 });
         assert!(bad.error.unwrap().contains("60..100"));
         assert!(!sh.charge.lock().unwrap().setting().enabled, "a rejected request changes nothing");

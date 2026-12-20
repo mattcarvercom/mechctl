@@ -125,21 +125,29 @@ pub fn read_status(sys: &Path) -> Status {
                 let percent = read_trim(&dir.join(format!("pwm{i}")))
                     .and_then(|v| v.parse::<u32>().ok())
                     .map(|p| ((p * 100 + 127) / 255) as u8);
-                st.fans.push(Fan { label, rpm: Some(rpm), percent });
+                st.fans.push(Fan {
+                    label,
+                    rpm: Some(rpm),
+                    percent,
+                });
             }
         }
         for i in 1..=8 {
             if let Some(m) = read_trim(&dir.join(format!("temp{i}_input"))).and_then(|v| v.parse::<i64>().ok()) {
                 let label = read_trim(&dir.join(format!("temp{i}_label"))).unwrap_or(format!("temp{i}"));
-                st.temps.push(Temp { source: name.clone(), label, celsius: m as f32 / 1000.0 });
+                st.temps.push(Temp {
+                    source: name.clone(),
+                    label,
+                    celsius: m as f32 / 1000.0,
+                });
             }
         }
     }
     let bat = sys.join("class/power_supply/BAT0");
-    if let (Some(c), Some(s)) = (read_trim(&bat.join("capacity")), read_trim(&bat.join("status"))) {
-        if let Ok(percent) = c.parse() {
-            st.battery = Some(Battery { percent, status: s });
-        }
+    if let (Some(c), Some(s)) = (read_trim(&bat.join("capacity")), read_trim(&bat.join("status")))
+        && let Ok(percent) = c.parse()
+    {
+        st.battery = Some(Battery { percent, status: s });
     }
     st
 }
@@ -203,7 +211,14 @@ mod tests {
         w(&b.join("status"), "Not charging\n");
         let s = read_status(t.path());
         assert_eq!(s.fans.len(), 2);
-        assert_eq!(s.fans[0], Fan { label: "Main".into(), rpm: Some(1955), percent: Some(25) });
+        assert_eq!(
+            s.fans[0],
+            Fan {
+                label: "Main".into(),
+                rpm: Some(1955),
+                percent: Some(25)
+            }
+        );
         assert_eq!(s.fans[1].label, "fan2");
         assert_eq!(s.temps[0].celsius, 37.0);
         assert_eq!(s.battery.unwrap().percent, 93);
@@ -239,5 +254,4 @@ mod tests {
         let s: Status = serde_json::from_str(r#"{"fans":[],"temps":[],"battery":null}"#).unwrap();
         assert!(!s.fan_control && s.fan_profiles.is_empty());
     }
-
 }

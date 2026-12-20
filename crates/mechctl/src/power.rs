@@ -42,15 +42,17 @@ fn ppd_proxy(c: &Connection) -> zbus::Result<Proxy<'_>> {
 }
 
 fn sysfs_choices() -> Vec<String> {
-    fs::read_to_string(format!("{SYSFS}_choices")).map(|s| s.split_whitespace().map(String::from).collect()).unwrap_or_default()
+    fs::read_to_string(format!("{SYSFS}_choices"))
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .unwrap_or_default()
 }
 
 impl Power {
     pub fn detect() -> Power {
-        if let Ok(c) = Connection::system() {
-            if ppd_proxy(&c).and_then(|p| p.get_property::<String>("ActiveProfile")).is_ok() {
-                return Power::Ppd(c);
-            }
+        if let Ok(c) = Connection::system()
+            && ppd_proxy(&c).and_then(|p| p.get_property::<String>("ActiveProfile")).is_ok()
+        {
+            return Power::Ppd(c);
         }
         if fs::metadata(SYSFS).is_ok() { Power::Sysfs } else { Power::None }
     }
@@ -67,7 +69,11 @@ impl Power {
         match self {
             Power::Ppd(c) => ppd_proxy(c)
                 .and_then(|p| p.get_property::<Vec<HashMap<String, OwnedValue>>>("Profiles"))
-                .map(|v| v.iter().filter_map(|m| m.get("Profile").and_then(|x| String::try_from(x.clone()).ok())).collect::<Vec<_>>())
+                .map(|v| {
+                    v.iter()
+                        .filter_map(|m| m.get("Profile").and_then(|x| String::try_from(x.clone()).ok()))
+                        .collect::<Vec<_>>()
+                })
                 .map(|mut v| {
                     // PPD lists best first; show saver, balanced, performance.
                     v.sort_by_key(|n| ["power-saver", "balanced", "performance"].iter().position(|x| x == n).unwrap_or(9));
@@ -94,7 +100,8 @@ impl Power {
         match self {
             Power::Ppd(c) => {
                 let p = ppd_proxy(c).map_err(|e| format!("power-profiles-daemon: {e}"))?;
-                p.set_property("ActiveProfile", name.to_string()).map_err(|e| format!("power-profiles-daemon: {e}"))
+                p.set_property("ActiveProfile", name.to_string())
+                    .map_err(|e| format!("power-profiles-daemon: {e}"))
             }
             Power::Sysfs => {
                 let sys = ppd_to_sysfs(name, &sysfs_choices()).ok_or("profile not supported by this platform")?;

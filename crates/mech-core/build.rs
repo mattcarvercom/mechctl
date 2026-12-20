@@ -9,8 +9,14 @@
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
-    let out = Command::new("git").args(args).current_dir(env!("CARGO_MANIFEST_DIR")).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn main() {
@@ -30,7 +36,11 @@ fn main() {
             Some(hash) => {
                 let exact = git(&["describe", "--tags", "--exact-match", "--match", &format!("v{pkg}")]).is_some();
                 let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
-                if exact && !dirty { pkg } else { format!("{pkg}+g{hash}{}", if dirty { ".dirty" } else { "" }) }
+                if exact && !dirty {
+                    pkg
+                } else {
+                    format!("{pkg}+g{hash}{}", if dirty { ".dirty" } else { "" })
+                }
             }
         },
     };

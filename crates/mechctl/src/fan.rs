@@ -29,7 +29,10 @@ pub fn read_fans(e: &impl Ec) -> io::Result<Vec<Reading>> {
     for (rpm, duty) in RPM_REGS.iter().zip(DUTY_REGS) {
         let r = ((e.read(*rpm)? as u32) << 8) | e.read(*rpm + 1)? as u32;
         let d = e.read(duty)? as u32;
-        v.push(Reading { rpm: r, percent: (d * 100 / DUTY_MAX).min(100) as u8 });
+        v.push(Reading {
+            rpm: r,
+            percent: (d * 100 / DUTY_MAX).min(100) as u8,
+        });
     }
     Ok(v)
 }
@@ -51,7 +54,9 @@ pub fn set_full(e: &impl Ec, on: bool) -> io::Result<()> {
     }
     let after = e.read(REG_MODE)?;
     if after != n {
-        return Err(io::Error::other(format!("EC did not accept fan mode {n:#04x} (reads {after:#04x})")));
+        return Err(io::Error::other(format!(
+            "EC did not accept fan mode {n:#04x} (reads {after:#04x})"
+        )));
     }
     Ok(())
 }
@@ -102,7 +107,14 @@ pub mod tests {
     #[test]
     fn reads_both_fans_big_endian() {
         // fan 1: 0x0D 0x20 = 3360 rpm, duty 100 (50 %); fan 2: 0x0C 0x00 = 3072, duty 200
-        let e = MockEc::with(&[(0x464, 0x0D), (0x465, 0x20), (0x75B, 100), (0x46C, 0x0C), (0x46D, 0x00), (0x75C, 200)]);
+        let e = MockEc::with(&[
+            (0x464, 0x0D),
+            (0x465, 0x20),
+            (0x75B, 100),
+            (0x46C, 0x0C),
+            (0x46D, 0x00),
+            (0x75C, 200),
+        ]);
         let f = read_fans(&e).unwrap();
         assert_eq!(f, vec![Reading { rpm: 3360, percent: 50 }, Reading { rpm: 3072, percent: 100 }]);
     }

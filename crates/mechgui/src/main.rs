@@ -4,9 +4,9 @@ mod icon;
 
 use iced::futures::channel::{mpsc, oneshot};
 use iced::futures::{SinkExt, StreamExt};
-use iced::widget::{button, canvas, column, container, progress_bar, row, scrollable, text, Column};
-use iced::{font, mouse, Alignment, Border, Color, Element, Font, Length, Rectangle, Renderer, Subscription, Task, Theme};
-use iced::{window, Pixels, Point};
+use iced::widget::{Column, button, canvas, column, container, progress_bar, row, scrollable, text};
+use iced::{Alignment, Border, Color, Element, Font, Length, Rectangle, Renderer, Subscription, Task, Theme, font, mouse};
+use iced::{Pixels, Point, window};
 use ksni::blocking::{Handle, TrayMethods};
 use mech_core::{Request, SOCKET_PATH, Status, set_profile, status_any};
 use std::collections::VecDeque;
@@ -31,27 +31,48 @@ const WARM: Color = Color::from_rgb(0.88, 0.325, 0.239);
 const RADIUS: f32 = 4.0;
 
 const MANROPE: Font = Font::with_name("Manrope");
-const BOLD: Font = Font { weight: font::Weight::Bold, ..MANROPE };
-const SEMI: Font = Font { weight: font::Weight::Semibold, ..MANROPE };
+const BOLD: Font = Font {
+    weight: font::Weight::Bold,
+    ..MANROPE
+};
+const SEMI: Font = Font {
+    weight: font::Weight::Semibold,
+    ..MANROPE
+};
 
 fn app_theme() -> Theme {
     Theme::custom(
         "mechctl".to_string(),
-        iced::theme::Palette { background: BG, text: TEXT, primary: ACCENT, success: GOOD, warning: Color::from_rgb(0.9, 0.64, 0.24), danger: WARM },
+        iced::theme::Palette {
+            background: BG,
+            text: TEXT,
+            primary: ACCENT,
+            success: GOOD,
+            warning: Color::from_rgb(0.9, 0.64, 0.24),
+            danger: WARM,
+        },
     )
 }
 
 fn card_style(_: &Theme) -> container::Style {
     container::Style {
         background: Some(CARD.into()),
-        border: Border { color: LINE, width: 1.0, radius: RADIUS.into() },
+        border: Border {
+            color: LINE,
+            width: 1.0,
+            radius: RADIUS.into(),
+        },
         text_color: Some(TEXT),
         ..Default::default()
     }
 }
 
 fn root_style(_: &Theme) -> container::Style {
-    container::Style { background: Some(BG.into()), text_color: Some(TEXT), ..Default::default() }
+    container::Style {
+        background: Some(BG.into()),
+        text_color: Some(TEXT),
+        ..Default::default()
+    }
 }
 
 fn seg_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -63,12 +84,28 @@ fn seg_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style
             (false, button::Status::Disabled) => (CARD, MUTED, LINE),
             (false, _) => (CARD, TEXT, LINE),
         };
-        button::Style { background: Some(bg.into()), text_color: fg, border: Border { color: edge, width: 1.0, radius: RADIUS.into() }, ..Default::default() }
+        button::Style {
+            background: Some(bg.into()),
+            text_color: fg,
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: RADIUS.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 
 fn bar_style(color: Color) -> impl Fn(&Theme) -> progress_bar::Style {
-    move |_| progress_bar::Style { background: CARD_HI.into(), bar: color.into(), border: Border { radius: 2.0.into(), ..Default::default() } }
+    move |_| progress_bar::Style {
+        background: CARD_HI.into(),
+        bar: color.into(),
+        border: Border {
+            radius: 2.0.into(),
+            ..Default::default()
+        },
+    }
 }
 
 // ---- events from the tray thread -------------------------------------------
@@ -98,7 +135,10 @@ fn send(e: Event) {
 fn charge_req(limit: Option<u8>, st: &Status) -> Request {
     let keep = st.charge.as_ref().map(|c| c.limit).unwrap_or(80);
     match limit {
-        None => Request::SetChargeLimit { enabled: false, limit: keep },
+        None => Request::SetChargeLimit {
+            enabled: false,
+            limit: keep,
+        },
         Some(l) => Request::SetChargeLimit { enabled: true, limit: l },
     }
 }
@@ -137,7 +177,11 @@ struct MechTray {
 
 fn rpm_line(st: &Status) -> String {
     let r: Vec<String> = st.fans.iter().filter_map(|f| f.rpm).map(|r| r.to_string()).collect();
-    if r.is_empty() { "RPM n/a".into() } else { format!("{} RPM", r.join(" / ")) }
+    if r.is_empty() {
+        "RPM n/a".into()
+    } else {
+        format!("{} RPM", r.join(" / "))
+    }
 }
 
 fn summary(st: &Status) -> String {
@@ -146,7 +190,13 @@ fn summary(st: &Status) -> String {
         Some(c) if c.enabled => format!(" · Limit {}%", c.limit),
         _ => String::new(),
     };
-    format!("{} · Fan {} · {}{}", power, st.fan_profile.as_deref().unwrap_or("?"), rpm_line(st), chg)
+    format!(
+        "{} · Fan {} · {}{}",
+        power,
+        st.fan_profile.as_deref().unwrap_or("?"),
+        rpm_line(st),
+        chg
+    )
 }
 
 /// Apply a profile from a tray click without blocking the tray's thread.
@@ -171,10 +221,22 @@ impl ksni::Tray for MechTray {
         let letter = icon::fan_letter(self.status.fan_profile.as_deref());
         let power = self.status.power_profile.as_deref();
         let (bg, level) = (icon::power_color(power), icon::power_level(power));
-        [22u32, 32, 48, 64].iter().map(|&s| ksni::Icon { width: s as i32, height: s as i32, data: icon::render(s, letter, bg, level) }).collect()
+        [22u32, 32, 48, 64]
+            .iter()
+            .map(|&s| ksni::Icon {
+                width: s as i32,
+                height: s as i32,
+                data: icon::render(s, letter, bg, level),
+            })
+            .collect()
     }
     fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip { title: "mechctl".into(), description: summary(&self.status), icon_name: String::new(), icon_pixmap: vec![] }
+        ksni::ToolTip {
+            title: "mechctl".into(),
+            description: summary(&self.status),
+            icon_name: String::new(),
+            icon_pixmap: vec![],
+        }
     }
     fn activate(&mut self, _x: i32, _y: i32) {
         send(Event::Open);
@@ -183,34 +245,60 @@ impl ksni::Tray for MechTray {
         use ksni::menu::*;
         let st = &self.status;
         let mut v: Vec<ksni::MenuItem<Self>> = vec![
-            StandardItem { label: summary(st), enabled: false, ..Default::default() }.into(),
-            MenuItem::Separator,
-        ];
-        let radio = |label: &str, names: Vec<String>, current: Option<String>, mk: fn(String) -> Request, pretty: bool| -> ksni::MenuItem<Self> {
-            let selected = current.as_ref().and_then(|c| names.iter().position(|n| n == c)).unwrap_or(0);
-            let opts: Vec<RadioItem> = names.iter().map(|n| RadioItem { label: if pretty { pretty_power(n) } else { n.clone() }, ..Default::default() }).collect();
-            let n2 = names.clone();
-            SubMenu {
-                label: label.into(),
-                submenu: vec![RadioGroup {
-                    selected,
-                    select: Box::new(move |_: &mut Self, i| {
-                        if let Some(n) = n2.get(i).cloned() {
-                            tray_apply(mk(n));
-                        }
-                    }),
-                    options: opts,
-                }
-                .into()],
+            StandardItem {
+                label: summary(st),
+                enabled: false,
                 ..Default::default()
             }
-            .into()
-        };
+            .into(),
+            MenuItem::Separator,
+        ];
+        let radio =
+            |label: &str, names: Vec<String>, current: Option<String>, mk: fn(String) -> Request, pretty: bool| -> ksni::MenuItem<Self> {
+                let selected = current.as_ref().and_then(|c| names.iter().position(|n| n == c)).unwrap_or(0);
+                let opts: Vec<RadioItem> = names
+                    .iter()
+                    .map(|n| RadioItem {
+                        label: if pretty { pretty_power(n) } else { n.clone() },
+                        ..Default::default()
+                    })
+                    .collect();
+                let n2 = names.clone();
+                SubMenu {
+                    label: label.into(),
+                    submenu: vec![
+                        RadioGroup {
+                            selected,
+                            select: Box::new(move |_: &mut Self, i| {
+                                if let Some(n) = n2.get(i).cloned() {
+                                    tray_apply(mk(n));
+                                }
+                            }),
+                            options: opts,
+                        }
+                        .into(),
+                    ],
+                    ..Default::default()
+                }
+                .into()
+            };
         if !st.power_profiles.is_empty() {
-            v.push(radio("Power profile", st.power_profiles.clone(), st.power_profile.clone(), |name| Request::SetPowerProfile { name }, true));
+            v.push(radio(
+                "Power profile",
+                st.power_profiles.clone(),
+                st.power_profile.clone(),
+                |name| Request::SetPowerProfile { name },
+                true,
+            ));
         }
         if !st.fan_profiles.is_empty() {
-            v.push(radio("Fan profile", st.fan_profiles.clone(), st.fan_profile.clone(), |name| Request::SetFanProfile { name }, false));
+            v.push(radio(
+                "Fan profile",
+                st.fan_profiles.clone(),
+                st.fan_profile.clone(),
+                |name| Request::SetFanProfile { name },
+                false,
+            ));
         }
         if let Some(c) = st.charge.as_ref().filter(|c| c.supported) {
             let current = if c.enabled { Some(c.limit) } else { None };
@@ -219,27 +307,59 @@ impl ksni::Tray for MechTray {
             v.push(
                 SubMenu {
                     label: "Battery charge limit".into(),
-                    submenu: vec![RadioGroup {
-                        selected,
-                        select: Box::new(move |_: &mut Self, i| {
-                            let req = match CHARGE_CHOICES.get(i).copied().flatten() {
-                                None => Request::SetChargeLimit { enabled: false, limit: keep },
-                                Some(l) => Request::SetChargeLimit { enabled: true, limit: l },
-                            };
-                            tray_apply(req);
-                        }),
-                        options: CHARGE_CHOICES.iter().map(|l| RadioItem { label: charge_label(*l), ..Default::default() }).collect(),
-                    }
-                    .into()],
+                    submenu: vec![
+                        RadioGroup {
+                            selected,
+                            select: Box::new(move |_: &mut Self, i| {
+                                let req = match CHARGE_CHOICES.get(i).copied().flatten() {
+                                    None => Request::SetChargeLimit {
+                                        enabled: false,
+                                        limit: keep,
+                                    },
+                                    Some(l) => Request::SetChargeLimit { enabled: true, limit: l },
+                                };
+                                tray_apply(req);
+                            }),
+                            options: CHARGE_CHOICES
+                                .iter()
+                                .map(|l| RadioItem {
+                                    label: charge_label(*l),
+                                    ..Default::default()
+                                })
+                                .collect(),
+                        }
+                        .into(),
+                    ],
                     ..Default::default()
                 }
                 .into(),
             );
         }
         v.push(MenuItem::Separator);
-        v.push(StandardItem { label: "Open mechgui".into(), activate: Box::new(|_| send(Event::Open)), ..Default::default() }.into());
-        v.push(StandardItem { label: "About".into(), activate: Box::new(|_| send(Event::About)), ..Default::default() }.into());
-        v.push(StandardItem { label: "Quit".into(), activate: Box::new(|_| send(Event::Quit)), ..Default::default() }.into());
+        v.push(
+            StandardItem {
+                label: "Open mechgui".into(),
+                activate: Box::new(|_| send(Event::Open)),
+                ..Default::default()
+            }
+            .into(),
+        );
+        v.push(
+            StandardItem {
+                label: "About".into(),
+                activate: Box::new(|_| send(Event::About)),
+                ..Default::default()
+            }
+            .into(),
+        );
+        v.push(
+            StandardItem {
+                label: "Quit".into(),
+                activate: Box::new(|_| send(Event::Quit)),
+                ..Default::default()
+            }
+            .into(),
+        );
         v
     }
 }
@@ -283,11 +403,18 @@ enum Message {
 }
 
 fn window_settings() -> window::Settings {
-    window::Settings { size: iced::Size::new(560.0, 845.0), min_size: Some(iced::Size::new(480.0, 845.0)), ..Default::default() }
+    window::Settings {
+        size: iced::Size::new(560.0, 845.0),
+        min_size: Some(iced::Size::new(480.0, 845.0)),
+        ..Default::default()
+    }
 }
 
 fn cpu_temp(st: &Status) -> Option<f32> {
-    st.temps.iter().find(|t| t.source == "k10temp" && t.label == "Tctl").map(|t| t.celsius)
+    st.temps
+        .iter()
+        .find(|t| t.source == "k10temp" && t.label == "Tctl")
+        .map(|t| t.celsius)
 }
 
 fn boot() -> (App, Task<Message>) {
@@ -297,7 +424,15 @@ fn boot() -> (App, Task<Message>) {
         .map_err(|e| eprintln!("mechgui: tray unavailable: {e} (GNOME needs an AppIndicator extension)"))
         .ok();
     let tray_only = std::env::args().any(|a| a == "--tray");
-    let mut app = App { status, history: VecDeque::new(), window: None, busy: false, error: None, tray, about: arg_value("--page").as_deref() == Some("about") };
+    let mut app = App {
+        status,
+        history: VecDeque::new(),
+        window: None,
+        busy: false,
+        error: None,
+        tray,
+        about: arg_value("--page").as_deref() == Some("about"),
+    };
     app.record();
     let task = if tray_only {
         Task::none()
@@ -307,7 +442,10 @@ fn boot() -> (App, Task<Message>) {
         let open = t.map(|_| Message::Opened);
         if arg_value("--screenshot").is_some() {
             // give the window time to draw a few samples first
-            let ms = arg_value("--shot-delay").and_then(|v| v.parse::<f64>().ok()).map(|s| (s * 1000.0) as u64).unwrap_or(3500);
+            let ms = arg_value("--shot-delay")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|s| (s * 1000.0) as u64)
+                .unwrap_or(3500);
             open.chain(blocking(move || std::thread::sleep(Duration::from_millis(ms))).map(|_| Message::TakeShot))
         } else {
             open
@@ -319,7 +457,10 @@ fn boot() -> (App, Task<Message>) {
 impl App {
     fn record(&mut self) {
         let rpm = |i: usize| self.status.fans.get(i).and_then(|f| f.rpm);
-        let s = Sample { rpm: [rpm(0), rpm(1)], cpu: cpu_temp(&self.status) };
+        let s = Sample {
+            rpm: [rpm(0), rpm(1)],
+            cpu: cpu_temp(&self.status),
+        };
         if self.history.len() == HISTORY {
             self.history.pop_front();
         }
@@ -412,10 +553,10 @@ impl App {
                 None => Task::none(),
             },
             Message::Shot(shot) => {
-                if let Some(path) = arg_value("--screenshot") {
-                    if let Err(e) = write_png(&path, shot.size.width, shot.size.height, &shot.rgba) {
-                        eprintln!("mechgui: cannot write {path}: {e}");
-                    }
+                if let Some(path) = arg_value("--screenshot")
+                    && let Err(e) = write_png(&path, shot.size.width, shot.size.height, &shot.rgba)
+                {
+                    eprintln!("mechgui: cannot write {path}: {e}");
                 }
                 iced::exit()
             }
@@ -436,8 +577,16 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         // Reads cost the EC nothing, so poll fast while the window is open.
-        let every = if self.window.is_some() { Duration::from_secs(1) } else { Duration::from_secs(3) };
-        Subscription::batch([iced::time::every(every).map(|_| Message::Tick), window::close_events().map(Message::Closed), Subscription::run(tray_events)])
+        let every = if self.window.is_some() {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(3)
+        };
+        Subscription::batch([
+            iced::time::every(every).map(|_| Message::Tick),
+            window::close_events().map(Message::Closed),
+            Subscription::run(tray_events),
+        ])
     }
 
     fn view(&self, _id: window::Id) -> Element<'_, Message> {
@@ -448,11 +597,21 @@ impl App {
         let mut c: Column<Message> = column![].spacing(10).padding(16);
 
         // header
-        let batt = st.battery.as_ref().map(|b| format!("{}%  {}", b.percent, b.status)).unwrap_or_default();
+        let batt = st
+            .battery
+            .as_ref()
+            .map(|b| format!("{}%  {}", b.percent, b.status))
+            .unwrap_or_default();
         c = c.push(
             row![
-                column![text("mechctl").font(BOLD).size(22), text("Mechrevo Wujie 14XA").size(13).color(MUTED)].spacing(2),
-                container(text(batt).size(13).color(MUTED)).width(Length::Fill).align_x(Alignment::End),
+                column![
+                    text("mechctl").font(BOLD).size(22),
+                    text("Mechrevo Wujie 14XA").size(13).color(MUTED)
+                ]
+                .spacing(2),
+                container(text(batt).size(13).color(MUTED))
+                    .width(Length::Fill)
+                    .align_x(Alignment::End),
             ]
             .align_y(Alignment::Center),
         );
@@ -480,7 +639,14 @@ impl App {
             if !ch.supported {
                 notes.push(ch.note.clone().unwrap_or_else(|| "Charge limit unavailable.".into()));
             } else if ch.enabled {
-                let hold = if ch.holding { format!("Holding the battery at {}% while plugged in.", st.battery.as_ref().map(|b| b.percent).unwrap_or(ch.limit)) } else { format!("Charging stops near {}% while plugged in.", ch.limit) };
+                let hold = if ch.holding {
+                    format!(
+                        "Holding the battery at {}% while plugged in.",
+                        st.battery.as_ref().map(|b| b.percent).unwrap_or(ch.limit)
+                    )
+                } else {
+                    format!("Charging stops near {}% while plugged in.", ch.limit)
+                };
                 notes.push(hold);
                 if let Some(n) = &ch.note {
                     notes.push(n.clone());
@@ -503,7 +669,10 @@ impl App {
                     column![
                         text(f.label.clone()).size(12).color(MUTED),
                         row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End),
-                        progress_bar(0.0..=100.0, duty).length(Length::Fill).girth(6).style(bar_style(ACCENT)),
+                        progress_bar(0.0..=100.0, duty)
+                            .length(Length::Fill)
+                            .girth(6)
+                            .style(bar_style(ACCENT)),
                         text(format!("duty {duty:.0}%")).size(12).color(MUTED),
                     ]
                     .spacing(6),
@@ -519,12 +688,21 @@ impl App {
         c = c.push(card("Fans", fans.into()));
 
         // history
-        let chart = canvas(Chart { history: self.history.iter().copied().collect() }).width(Length::Fill).height(Length::Fixed(84.0));
+        let chart = canvas(Chart {
+            history: self.history.iter().copied().collect(),
+        })
+        .width(Length::Fill)
+        .height(Length::Fixed(84.0));
         c = c.push(card("Last two minutes", column![chart, legend()].spacing(6).into()));
 
         // temperatures
         let mut temps: Column<Message> = column![].spacing(6);
-        for t in st.temps.iter().filter(|t| matches!((t.source.as_str(), t.label.as_str()), ("k10temp", "Tctl") | ("amdgpu", "edge") | ("nvme", "Composite"))) {
+        for t in st.temps.iter().filter(|t| {
+            matches!(
+                (t.source.as_str(), t.label.as_str()),
+                ("k10temp", "Tctl") | ("amdgpu", "edge") | ("nvme", "Composite")
+            )
+        }) {
             let (name, max) = match t.source.as_str() {
                 "k10temp" => ("CPU", 100.0),
                 "amdgpu" => ("iGPU", 100.0),
@@ -534,8 +712,14 @@ impl App {
             temps = temps.push(
                 row![
                     text(name).size(13).width(Length::Fixed(60.0)),
-                    progress_bar(0.0..=max, t.celsius).length(Length::Fill).girth(6).style(bar_style(color)),
-                    text(format!("{:.0} °C", t.celsius)).size(13).width(Length::Fixed(60.0)).align_x(Alignment::End),
+                    progress_bar(0.0..=max, t.celsius)
+                        .length(Length::Fill)
+                        .girth(6)
+                        .style(bar_style(color)),
+                    text(format!("{:.0} °C", t.celsius))
+                        .size(13)
+                        .width(Length::Fixed(60.0))
+                        .align_x(Alignment::End),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -551,19 +735,32 @@ impl App {
                 })
                 .size(12)
                 .color(MUTED),
-                container(button(text("About").size(12)).padding([4, 10]).style(link_style).on_press(Message::ShowAbout(true))).width(Length::Fill).align_x(Alignment::End),
+                container(
+                    button(text("About").size(12))
+                        .padding([4, 10])
+                        .style(link_style)
+                        .on_press(Message::ShowAbout(true))
+                )
+                .width(Length::Fill)
+                .align_x(Alignment::End),
             ]
             .align_y(Alignment::Center),
         );
 
-        container(scrollable(c)).width(Length::Fill).height(Length::Fill).style(root_style).into()
+        container(scrollable(c))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(root_style)
+            .into()
     }
 
     fn charge_choices<'a>(&self, ch: &mech_core::ChargeStatus) -> Element<'a, Message> {
         let current = if ch.enabled { Some(ch.limit) } else { None };
         let mut r = row![].spacing(8);
         for l in CHARGE_CHOICES {
-            let mut b = button(text(charge_label(l)).font(SEMI).size(14)).padding([8, 14]).style(seg_style(ch.supported && current == l));
+            let mut b = button(text(charge_label(l)).font(SEMI).size(14))
+                .padding([8, 14])
+                .style(seg_style(ch.supported && current == l));
             if !self.busy && ch.supported {
                 b = b.on_press(Message::SetCharge(l));
             }
@@ -582,7 +779,11 @@ impl App {
             let selected = active == Some(n.as_str());
             let mut b = button(text(label).font(SEMI).size(14)).padding([8, 16]).style(seg_style(selected));
             if !self.busy {
-                b = b.on_press(if power { Message::SetPower(n.clone()) } else { Message::SetFan(n.clone()) });
+                b = b.on_press(if power {
+                    Message::SetPower(n.clone())
+                } else {
+                    Message::SetFan(n.clone())
+                });
             }
             r = r.push(b);
         }
@@ -591,8 +792,21 @@ impl App {
 }
 
 fn link_style(_: &Theme, status: button::Status) -> button::Style {
-    let color = if matches!(status, button::Status::Hovered | button::Status::Pressed) { ACCENT_HI } else { ACCENT };
-    button::Style { background: None, text_color: color, border: Border { color: Color::TRANSPARENT, width: 0.0, radius: RADIUS.into() }, ..Default::default() }
+    let color = if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+        ACCENT_HI
+    } else {
+        ACCENT
+    };
+    button::Style {
+        background: None,
+        text_color: color,
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: RADIUS.into(),
+        },
+        ..Default::default()
+    }
 }
 
 /// Empty when the daemon is the same build as this window.
@@ -613,12 +827,18 @@ fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
             text(mismatch.unwrap_or_default()).size(12).color(Color::from_rgb(0.9, 0.64, 0.24)),
         ]
         .spacing(2),
-        text("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA.").size(14),
+        text(
+            "Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA."
+        )
+        .size(14),
         card(
             "Author",
             column![
                 text("mattcarvercom").font(SEMI).size(16),
-                button(text("github.com/mattcarvercom").size(14)).padding([4, 0]).style(link_style).on_press(Message::OpenLink(GITHUB_URL)),
+                button(text("github.com/mattcarvercom").size(14))
+                    .padding([4, 0])
+                    .style(link_style)
+                    .on_press(Message::OpenLink(GITHUB_URL)),
             ]
             .spacing(4)
             .into()
@@ -635,9 +855,22 @@ fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
         ),
         card(
             "License and credits",
-            column![text("Apache-2.0.").size(13), text("Typeface: Manrope, SIL Open Font License 1.1, by the Manrope Project Authors.").size(13).color(MUTED), text("Colour accent after mechrevo.com. Not affiliated with Mechrevo.").size(13).color(MUTED)].spacing(4).into()
+            column![
+                text("Apache-2.0.").size(13),
+                text("Typeface: Manrope, SIL Open Font License 1.1, by the Manrope Project Authors.")
+                    .size(13)
+                    .color(MUTED),
+                text("Colour accent after mechrevo.com. Not affiliated with Mechrevo.")
+                    .size(13)
+                    .color(MUTED)
+            ]
+            .spacing(4)
+            .into()
         ),
-        button(text("Back").font(SEMI).size(14)).padding([8, 16]).style(seg_style(false)).on_press(Message::ShowAbout(false)),
+        button(text("Back").font(SEMI).size(14))
+            .padding([8, 16])
+            .style(seg_style(false))
+            .on_press(Message::ShowAbout(false)),
     ]
     .spacing(12)
     .padding(16);
@@ -645,19 +878,40 @@ fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
 }
 
 fn control_row<'a>(label: &str, body: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label.to_string()).size(13).color(MUTED).width(Length::Fixed(92.0)), body].spacing(10).align_y(Alignment::Center).into()
+    row![text(label.to_string()).size(13).color(MUTED).width(Length::Fixed(92.0)), body]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn inner_style(_: &Theme) -> container::Style {
-    container::Style { background: Some(BG.into()), border: Border { color: LINE, width: 1.0, radius: RADIUS.into() }, ..Default::default() }
+    container::Style {
+        background: Some(BG.into()),
+        border: Border {
+            color: LINE,
+            width: 1.0,
+            radius: RADIUS.into(),
+        },
+        ..Default::default()
+    }
 }
 
 fn card<'a>(title: &str, body: Element<'a, Message>) -> Element<'a, Message> {
-    container(column![text(title.to_string()).font(SEMI).size(13).color(MUTED), body].spacing(10)).padding(12).width(Length::Fill).style(card_style).into()
+    container(column![text(title.to_string()).font(SEMI).size(13).color(MUTED), body].spacing(10))
+        .padding(12)
+        .width(Length::Fill)
+        .style(card_style)
+        .into()
 }
 
 fn legend<'a>() -> Element<'a, Message> {
-    row![text("● Fan 1 RPM").size(12).color(ACCENT), text("● Fan 2 RPM").size(12).color(ACCENT_HI), text("● CPU °C").size(12).color(WARM)].spacing(16).into()
+    row![
+        text("● Fan 1 RPM").size(12).color(ACCENT),
+        text("● Fan 2 RPM").size(12).color(ACCENT_HI),
+        text("● CPU °C").size(12).color(WARM)
+    ]
+    .spacing(16)
+    .into()
 }
 
 // ---- history chart ----------------------------------------------------------
@@ -679,7 +933,10 @@ impl<Msg> canvas::Program<Msg> for Chart {
         f.fill_rectangle(Point::ORIGIN, bounds.size(), BG);
         for i in 0..=4 {
             let y = h * i as f32 / 4.0;
-            f.stroke(&canvas::Path::line(Point::new(0.0, y), Point::new(w, y)), canvas::Stroke::default().with_color(LINE).with_width(1.0));
+            f.stroke(
+                &canvas::Path::line(Point::new(0.0, y), Point::new(w, y)),
+                canvas::Stroke::default().with_color(LINE).with_width(1.0),
+            );
         }
         let n = HISTORY as f32 - 1.0;
         let x = |i: usize, len: usize| w * (HISTORY - len + i) as f32 / n;
@@ -697,13 +954,36 @@ impl<Msg> canvas::Program<Msg> for Chart {
         };
         let len = self.history.len();
         for (k, color) in [(0usize, ACCENT), (1, ACCENT_HI)] {
-            let pts = self.history.iter().enumerate().filter_map(|(i, s)| s.rpm[k].map(|r| Point::new(x(i, len), h - h * (r as f32 / RPM_MAX).clamp(0.0, 1.0)))).collect();
+            let pts = self
+                .history
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| s.rpm[k].map(|r| Point::new(x(i, len), h - h * (r as f32 / RPM_MAX).clamp(0.0, 1.0))))
+                .collect();
             line(&mut f, pts, color);
         }
-        let pts = self.history.iter().enumerate().filter_map(|(i, s)| s.cpu.map(|t| Point::new(x(i, len), h - h * ((t - T_MIN) / (T_MAX - T_MIN)).clamp(0.0, 1.0)))).collect();
+        let pts = self
+            .history
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                s.cpu
+                    .map(|t| Point::new(x(i, len), h - h * ((t - T_MIN) / (T_MAX - T_MIN)).clamp(0.0, 1.0)))
+            })
+            .collect();
         line(&mut f, pts, WARM);
-        for (label, frac) in [(format!("{RPM_MAX:.0} rpm / {T_MAX:.0} °C"), 0.0), (format!("0 rpm / {T_MIN:.0} °C"), 1.0)] {
-            f.fill_text(canvas::Text { content: label, position: Point::new(6.0, if frac == 0.0 { 3.0 } else { h - 16.0 }), color: MUTED, size: Pixels(11.0), font: MANROPE, ..Default::default() });
+        for (label, frac) in [
+            (format!("{RPM_MAX:.0} rpm / {T_MAX:.0} °C"), 0.0),
+            (format!("0 rpm / {T_MIN:.0} °C"), 1.0),
+        ] {
+            f.fill_text(canvas::Text {
+                content: label,
+                position: Point::new(6.0, if frac == 0.0 { 3.0 } else { h - 16.0 }),
+                color: MUTED,
+                size: Pixels(11.0),
+                font: MANROPE,
+                ..Default::default()
+            });
         }
         vec![f.into_geometry()]
     }
@@ -754,7 +1034,9 @@ fn dump_icons(path: &str) -> Result<(), Box<dyn std::error::Error>> {
 fn tray_events() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(32, async |mut out: iced::futures::channel::mpsc::Sender<Message>| {
         let rx = EVENTS_RX.lock().unwrap().take();
-        let Some(mut rx) = rx else { return std::future::pending::<()>().await };
+        let Some(mut rx) = rx else {
+            return std::future::pending::<()>().await;
+        };
         while let Some(e) = rx.next().await {
             let _ = out.send(Message::Tray(e)).await;
         }
