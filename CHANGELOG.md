@@ -9,6 +9,8 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 ### Added
 - Packaging prepared for GitHub releases: `.deb` and `.rpm` (`scripts/package.sh`, nfpm), AUR `PKGBUILD`s for `mechctl` and `mechctl-bin`
   (`packaging/arch`, `scripts/aur-update.sh`), release workflow builds and attaches them with `SHA256SUMS`. Packages install under `/usr`, ship a
