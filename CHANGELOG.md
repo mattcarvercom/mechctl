@@ -9,6 +9,11 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+### Added
+- Packaging prepared for GitHub releases: `.deb` and `.rpm` (`scripts/package.sh`, nfpm), AUR `PKGBUILD`s for `mechctl` and `mechctl-bin`
+  (`packaging/arch`, `scripts/aur-update.sh`), release workflow builds and attaches them with `SHA256SUMS`. Packages install under `/usr`, ship a
+  `modules-load.d` entry for `acpi_call`, and only enable the service on board `X4HP4NAL`.
+
 ### Fixed
 - `mechctl.service` did not start at boot: it is ordered after power-profiles-daemon, which is
   itself after `multi-user.target`, so installing it into `multi-user.target` made an ordering

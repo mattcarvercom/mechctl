@@ -1,0 +1,21 @@
+post_install() {
+  echo ':: mechctl is not enabled automatically (Arch convention, and it writes EC registers, so only enable it on the tested board).'
+  echo '   Tested: Mechrevo Wujie 14XA, board X4HP4NAL, BIOS N.1.10MRO18.'
+  echo '   Enable the daemon:  sudo systemctl enable --now mechctl'
+  echo '   Tray at login:      systemctl --global enable mechgui   (then log in again, or: systemctl --user start mechgui)'
+  echo '   The acpi_call kernel module loads at boot from /usr/lib/modules-load.d/mechctl.conf; load it now with: sudo modprobe acpi_call'
+}
+
+post_upgrade() {
+  # the running daemon still has the old binary; the unit's ExecStopPost hands the fans back before the restart
+  if [ -d /run/systemd/system ] && systemctl is-active --quiet mechctl.service; then
+    systemctl restart mechctl.service || true
+    echo ':: mechctl restarted. Restart the tray too: systemctl --user restart mechgui'
+  fi
+}
+
+pre_remove() {
+  if [ -d /run/systemd/system ]; then
+    systemctl disable --now mechctl.service >/dev/null 2>&1 || true   # ExecStopPost returns the fans and charge gate to the EC
+  fi
+}

@@ -57,13 +57,30 @@ mechgui [--tray]               (window and tray; --tray starts hidden)
 
 ## Install
 
-From a source checkout (builds first), or from an unpacked release tarball (installs the prebuilt binaries):
+Pick one. All of them put the daemon, the tray, the launcher entry and the icons in place; none needs building from source.
 
-    packaging/install.sh             # install and enable the daemon and the tray
-    packaging/install.sh --uninstall
+| How | Command | Updates |
+|---|---|---|
+| **Arch / CachyOS, AUR** | `paru -S mechctl-bin` (prebuilt) or `paru -S mechctl` (builds from source) | your AUR helper |
+| **Debian / Ubuntu** | download `mechctl_<ver>_amd64.deb` from the GitHub release, then `sudo apt install ./mechctl_<ver>_amd64.deb` | download the newer `.deb` and install it the same way |
+| **Fedora / openSUSE** | download `mechctl-<ver>-1.x86_64.rpm`, then `sudo dnf install ./mechctl-<ver>-1.x86_64.rpm` | download the newer `.rpm` and install it the same way |
+| **Any distro, tarball** | unpack `mechctl-<ver>-x86_64-linux.tar.gz`, then `packaging/install.sh` (installs under `/usr/local`) | repeat with the new tarball |
 
-Needs `acpi_call` (the daemon loads it; keep `/etc/modules-load.d/acpi_call.conf`) and `power-profiles-daemon`. GNOME has no native tray:
-install an AppIndicator extension. Does not need TCC, `tuxedo_io` or any TUXEDO software.
+Release assets are listed in `SHA256SUMS`. A `.deb` or `.rpm` downloaded by hand does not update itself: there is no apt or dnf repository yet, so the
+AUR is the only route that updates through the package manager. The tray and window flag a daemon whose version differs from theirs (after an update,
+`sudo systemctl restart mechctl`, or log out and in for the tray).
+
+The packages **only enable the service when the board is `X4HP4NAL`** (the one tested machine), and say so otherwise; the Arch packages never enable it
+automatically (`sudo systemctl enable --now mechctl`, `systemctl --global enable mechgui`). Removing the package stops the daemon, and its stop hook hands the
+fans and the charge gate back to the EC.
+
+Needs `acpi_call` (packages declare it where they can: `acpi_call-dkms` on Arch, `acpi-call-dkms` on Debian and Ubuntu; for Fedora and openSUSE you supply the
+module yourself, e.g. `akmod-acpi_call` from RPM Fusion, name not verified) and `power-profiles-daemon`. GNOME has no native tray: install an AppIndicator
+extension. Does not need TCC, `tuxedo_io` or any TUXEDO software.
+
+**Windows and macOS are not supported.** The daemon reaches the embedded controller through Linux's `acpi_call` and reads Linux sysfs/hwmon; a Windows port
+would need a different EC backend and service, and none exists. An AppImage is not offered either: the daemon is a root systemd service plus a kernel
+module, which an AppImage cannot install.
 
 ## Application icon
 
@@ -92,6 +109,7 @@ so when it is a different build from the daemon (for example after an upgrade wh
 
     scripts/check.sh     # rustfmt --check, clippy with warnings as errors, all tests (what CI runs)
     scripts/build.sh     # release build + dist/mechctl-<version>-<arch>-linux.tar.gz and its .sha256
+    scripts/package.sh   # the .deb and .rpm (downloads the pinned nfpm into dist/tools on first use)
 
 Needs a recent stable Rust. The binaries link only libc, libgcc_s and libm: the Wayland, X11, Vulkan and xkbcommon libraries are loaded at runtime,
 so no `-dev` packages are needed to build. The release tarball holds `bin/`, `packaging/` (units and `install.sh`), the licence texts and the docs.
@@ -104,7 +122,10 @@ so no `-dev` packages are needed to build. The release tarball holds `bin/`, `pa
     git push && git push origin v0.2.0
 
 `.github/workflows/ci.yml` runs `scripts/check.sh` and `scripts/build.sh` on every push and pull request. `.github/workflows/release.yml` runs when a `v*` tag is
-pushed: it refuses a tag that does not match the Cargo version, runs the checks, builds the tarball and attaches it and its checksum to a GitHub release.
+pushed: it refuses a tag that does not match the Cargo version, runs the checks, builds the tarball, the `.deb` and the `.rpm` (`scripts/package.sh`, with a pinned,
+checksum-verified nfpm) and attaches them with their checksums and `SHA256SUMS` to a GitHub release. It builds on Ubuntu 22.04 so the binaries run on older glibc.
+After the release is up, `scripts/aur-update.sh 0.2.0` fills the version and checksums into `packaging/arch/mechctl` and `packaging/arch/mechctl-bin` (the two AUR
+`PKGBUILD`s), which are then pushed to the AUR by hand.
 **These workflows are written but have not run yet**: the project has not been published yet, and they have only been
 syntax-checked, not run on GitHub Actions. Expect to fix a detail or two on the first run.
 

@@ -1,0 +1,36 @@
+# Maintainer: mattcarvercom
+# Repackages the release tarball built by scripts/build.sh in CI. For a build from source use mechctl.
+# `scripts/aur-update.sh <version>` rewrites pkgver and the checksum from a published release.
+pkgname=mechctl-bin
+_name=mechctl
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='MechRevo Control: power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops (prebuilt)'
+arch=(x86_64)
+url='https://github.com/mattcarvercom/mechctl'
+license=(Apache-2.0)
+depends=(gcc-libs glibc acpi_call-dkms power-profiles-daemon hicolor-icon-theme)
+optdepends=('vulkan-icd-loader: GPU-rendered window'
+            'libxkbcommon: keyboard input in the window'
+            'wayland: native Wayland window')
+provides=("$_name=$pkgver")
+conflicts=("$_name")
+install=mechctl-bin.install
+source=("$_name-$pkgver-x86_64-linux.tar.gz::$url/releases/download/v$pkgver/$_name-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('SKIP') # replaced with the real checksum by scripts/aur-update.sh
+
+package() {
+  cd "$_name-$pkgver-x86_64-linux"
+  install -Dm755 bin/mechctl bin/mechgui -t "$pkgdir/usr/bin/"
+  sed 's|/usr/local/bin|/usr/bin|g' packaging/mechctl.service | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/mechctl.service"
+  sed 's|/usr/local/bin|/usr/bin|g' packaging/mechgui.service | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/mechgui.service"
+  sed 's|/usr/local/bin|/usr/bin|g' packaging/mechctl-sleep.sh | install -Dm755 /dev/stdin "$pkgdir/usr/lib/systemd/system-sleep/mechctl"
+  printf 'acpi_call\n' | install -Dm644 /dev/stdin "$pkgdir/usr/lib/modules-load.d/mechctl.conf"
+  install -Dm644 packaging/mechgui.desktop "$pkgdir/usr/share/applications/mechgui.desktop"
+  (cd packaging/icons && find hicolor -type f) | while read -r f; do
+    install -Dm644 "packaging/icons/$f" "$pkgdir/usr/share/icons/$f"
+  done
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$_name/"
+  install -Dm644 licenses/Manrope-OFL.txt -t "$pkgdir/usr/share/licenses/$_name/"
+  install -Dm644 README.md CHANGELOG.md docs/ec-notes.md -t "$pkgdir/usr/share/doc/$_name/"
+}

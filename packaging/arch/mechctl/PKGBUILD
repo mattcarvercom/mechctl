@@ -1,0 +1,53 @@
+# Maintainer: mattcarvercom
+# Builds from the tagged source. For the prebuilt release binaries use mechctl-bin.
+# `scripts/aur-update.sh <version>` rewrites pkgver and the checksum from a published release.
+pkgname=mechctl
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='MechRevo Control: power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops'
+arch=(x86_64)
+url='https://github.com/mattcarvercom/mechctl'
+license=(Apache-2.0)
+depends=(gcc-libs glibc acpi_call-dkms power-profiles-daemon hicolor-icon-theme)
+optdepends=('vulkan-icd-loader: GPU-rendered window'
+            'libxkbcommon: keyboard input in the window'
+            'wayland: native Wayland window')
+makedepends=(cargo)
+conflicts=(mechctl-bin)
+install=mechctl.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP') # replaced with the real checksum by scripts/aur-update.sh
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_TARGET_DIR=target
+  # a tarball has no git checkout, so say which version this is (see crates/mech-core/build.rs)
+  export MECHCTL_BUILD_VERSION="$pkgver"
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/mechctl target/release/mechgui -t "$pkgdir/usr/bin/"
+  sed 's|/usr/local/bin|/usr/bin|g' packaging/mechctl.service | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/mechctl.service"
+  sed 's|/usr/local/bin|/usr/bin|g' packaging/mechgui.service | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/mechgui.service"
+  sed 's|/usr/local/bin|/usr/bin|g' packaging/mechctl-sleep.sh | install -Dm755 /dev/stdin "$pkgdir/usr/lib/systemd/system-sleep/mechctl"
+  printf 'acpi_call\n' | install -Dm644 /dev/stdin "$pkgdir/usr/lib/modules-load.d/mechctl.conf"
+  install -Dm644 packaging/mechgui.desktop "$pkgdir/usr/share/applications/mechgui.desktop"
+  (cd packaging/icons && find hicolor -type f) | while read -r f; do
+    install -Dm644 "packaging/icons/$f" "$pkgdir/usr/share/icons/$f"
+  done
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 crates/mechgui/assets/fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/Manrope-OFL.txt"
+  install -Dm644 README.md CHANGELOG.md docs/ec-notes.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

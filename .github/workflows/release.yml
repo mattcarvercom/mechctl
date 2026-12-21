@@ -13,7 +13,8 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # 22.04 on purpose: the binaries link the build host's glibc, so this keeps them running on older distros (Ubuntu 22.04+, Debian 12+)
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,10 +29,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check.sh
       - run: scripts/build.sh
+      - run: scripts/package.sh
+      - name: Checksums for every asset
+        run: cd dist && sha256sum mechctl-*.tar.gz mechctl_*.deb mechctl-*.rpm > SHA256SUMS
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
             dist/*.sha256
+            dist/SHA256SUMS
           generate_release_notes: true

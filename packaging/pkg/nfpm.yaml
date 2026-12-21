@@ -1,0 +1,78 @@
+# nfpm (https://nfpm.goreleaser.com) config for the .deb and .rpm. Run through scripts/package.sh, which stages the
+# files under dist/stage/root (paths rewritten for /usr) and sets VERSION and ARCH (amd64 / arm64; nfpm maps for rpm).
+name: mechctl
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: none
+section: utils
+priority: optional
+maintainer: mattcarvercom <noreply@users.noreply.github.com>
+description: |
+  MechRevo Control: power, fan and battery-charge control for Mechrevo laptops with a Uniwill EC.
+  Root daemon (mechctl), CLI, tray and window (mechgui). Tested on one model only (Wujie 14XA, BIOS N.1.10MRO18).
+vendor: mattcarvercom
+homepage: https://github.com/mattcarvercom/mechctl
+license: Apache-2.0
+
+# Files listed one by one (not a tree) so the package owns no shared directories such as /usr/share/icons/hicolor.
+contents:
+  - src: dist/stage/root/usr/bin/mechctl
+    dst: /usr/bin/mechctl
+  - src: dist/stage/root/usr/bin/mechgui
+    dst: /usr/bin/mechgui
+  - src: dist/stage/root/usr/lib/systemd/system/mechctl.service
+    dst: /usr/lib/systemd/system/mechctl.service
+  - src: dist/stage/root/usr/lib/systemd/user/mechgui.service
+    dst: /usr/lib/systemd/user/mechgui.service
+  - src: dist/stage/root/usr/lib/systemd/system-sleep/mechctl
+    dst: /usr/lib/systemd/system-sleep/mechctl
+  - src: dist/stage/root/usr/lib/modules-load.d/mechctl.conf
+    dst: /usr/lib/modules-load.d/mechctl.conf
+  - src: dist/stage/root/usr/share/applications/mechgui.desktop
+    dst: /usr/share/applications/mechgui.desktop
+  - src: dist/stage/root/usr/share/icons/hicolor/16x16/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/16x16/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/22x22/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/22x22/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/24x24/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/24x24/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/32x32/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/32x32/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/48x48/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/48x48/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/64x64/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/64x64/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/128x128/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/128x128/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/256x256/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/256x256/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/512x512/apps/mechgui.png
+    dst: /usr/share/icons/hicolor/512x512/apps/mechgui.png
+  - src: dist/stage/root/usr/share/icons/hicolor/scalable/apps/mechgui.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/mechgui.svg
+  - src: dist/stage/doc/
+    dst: /usr/share/doc/mechctl/
+    type: tree
+
+scripts:
+  postinstall: packaging/pkg/postinst.sh
+  preremove: packaging/pkg/prerm.sh
+  postremove: packaging/pkg/postrm.sh
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - power-profiles-daemon
+      - acpi-call-dkms
+    recommends:
+      - libvulkan1
+      - libxkbcommon0
+      - libwayland-client0
+  rpm:
+    depends:
+      - power-profiles-daemon
+    # the kernel module has no stock Fedora/openSUSE package; RPM Fusion ships it as akmod-acpi_call (name not verified here)
+    suggests:
+      - akmod-acpi_call
