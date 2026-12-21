@@ -9,6 +9,11 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+### Fixed
+- `mechctl.service` did not start at boot: it is ordered after power-profiles-daemon, which is
+  itself after `multi-user.target`, so installing it into `multi-user.target` made an ordering
+  cycle and systemd deleted the start job. It is now wanted by `graphical.target`.
+
 ## [0.1.0] - 2026-12-20
 
 First release of MechRevo Control (Mechanical Revolution Control), developed and run on a Mechrevo Wujie 14XA (board X4HP4NAL, BIOS N.1.10MRO18).

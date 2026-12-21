@@ -26,4 +26,6 @@ PrivateTmp=yes
 NoNewPrivileges=yes
 
 [Install]
-WantedBy=multi-user.target
+# graphical.target, not multi-user: power-profiles-daemon is ordered After=multi-user.target,
+# so ordering after it from a multi-user job creates a cycle and systemd drops the job.
+WantedBy=graphical.target
