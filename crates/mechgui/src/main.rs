@@ -1156,6 +1156,13 @@ impl App {
                 if backend::needs_restart(b) {
                     self.remember_position();
                     save_history(&self.history);
+                    // The restarted program keeps its process id, so it would register the tray icon under the
+                    // same name before the panel has dropped the old one, and the panel would ignore it. Take
+                    // the icon down first and give the panel a moment to forget it.
+                    if let Some(h) = self.tray.take() {
+                        h.shutdown().wait();
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
                 }
                 backend::restart_for(b, self.window.is_some(), &extra);
                 match self.window {
