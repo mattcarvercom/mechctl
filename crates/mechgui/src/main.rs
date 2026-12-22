@@ -555,13 +555,13 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::Main => match setup {
             Setup::Ready => 718.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::Mismatch(_) => 857.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::NotInstalled => 322.0,
+            Setup::NotInstalled => 284.0,
             other => {
                 let base = match other {
-                    Setup::Starting => 288.0,
-                    Setup::NeedsModule => 375.0,
-                    Setup::Failed { .. } if log => 462.0,
-                    _ => 305.0, // stopped, failed without a log
+                    Setup::Starting => 251.0,
+                    Setup::NeedsModule => 338.0,
+                    Setup::Failed { .. } if log => 439.0,
+                    _ => 268.0, // stopped, failed without a log
                 };
                 base + if untested { 129.0 } else { 0.0 }
             }
@@ -1274,7 +1274,7 @@ impl App {
             c = c.push(update_card(r));
         }
         for w in &st.warnings {
-            c = c.push(text(format!("Warning: {w}")).size(13).color(Color::from_rgb(0.9, 0.64, 0.24)));
+            c = c.push(notice_text(Glyph::Warn, AMBER, 13, w));
         }
 
         // not talking to a healthy daemon: say why, and offer the fix, instead of a window full of dashes
@@ -1290,13 +1290,12 @@ impl App {
                 self.journal.as_deref(),
             ));
         } else if let Some(b) = &self.untested {
-            c = c.push(
-                text(format!(
-                    "This laptop (board {b}) is not the tested model; fan and charge control may misbehave."
-                ))
-                .size(13)
-                .color(Color::from_rgb(0.9, 0.64, 0.24)),
-            );
+            c = c.push(notice_text(
+                Glyph::Warn,
+                AMBER,
+                13,
+                format!("This laptop (board {b}) is not the tested model; fan and charge control may misbehave."),
+            ));
         }
 
         // controls: one card, three rows
@@ -1446,11 +1445,12 @@ impl App {
         .height(Length::Fixed(120.0));
         let mut c: Column<Message> = column![top, chart, temp_rows(&self.status)].spacing(8).padding(10);
         if !healthy {
-            c = c.push(
-                text("Fans: the background service is not running (open the full window to fix it).")
-                    .size(12)
-                    .color(AMBER),
-            );
+            c = c.push(notice_text(
+                Glyph::Warn,
+                AMBER,
+                12,
+                "Fans: the background service is not running (open the full window to fix it).",
+            ));
         }
         // no title bar here, so any press that is not on a button drags the window
         iced::widget::mouse_area(container(c).width(Length::Fill).height(Length::Fill).style(mini_style))
@@ -1628,10 +1628,39 @@ fn fix_button<'a>(label: &str, fix: Fix, fixing: bool) -> Element<'a, Message> {
     }
 }
 
+/// The icon color of each kind of notice.
+fn notice_color(kind: Glyph) -> Color {
+    match kind {
+        Glyph::Error => WARM,
+        Glyph::Info => ACCENT_HI,
+        _ => AMBER,
+    }
+}
+
+/// A line of warning, error or info with its icon in front, so notices stand out from plain labels.
+fn notice<'a>(kind: Glyph, size: u32, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let icon_px = if size >= 13 { 16.0 } else { 14.0 };
+    row![
+        canvas(GlyphDraw {
+            kind,
+            color: notice_color(kind)
+        })
+        .width(Length::Fixed(icon_px))
+        .height(Length::Fixed(icon_px)),
+        body.into()
+    ]
+    .spacing(8)
+    .align_y(Alignment::Start)
+    .into()
+}
+
+/// A notice whose text is `text_color` (the icon keeps the color of its kind).
+fn notice_text<'a>(kind: Glyph, text_color: Color, size: u32, msg: impl ToString) -> Element<'a, Message> {
+    notice(kind, size, text(msg.to_string()).size(size).color(text_color).width(Length::Fill))
+}
+
 fn error_row<'a>(e: &str, cmd: Option<&str>) -> Element<'a, Message> {
-    let mut r = row![text(format!("Error: {e}")).size(13).color(WARM).width(Length::Fill)]
-        .spacing(8)
-        .align_y(Alignment::Center);
+    let mut r = row![notice_text(Glyph::Error, WARM, 13, e)].spacing(8).align_y(Alignment::Center);
     if let Some(c) = cmd {
         r = r.push(small_button("Copy command", Message::Copy(c.to_string())));
     }
@@ -1642,7 +1671,12 @@ fn update_card<'a>(r: &update::Release) -> Element<'a, Message> {
     card(
         "Update available",
         column![
-            text(format!("MechRevo Control {} is available (this is {VERSION}).", r.version)).size(13),
+            notice_text(
+                Glyph::Info,
+                TEXT,
+                13,
+                format!("MechRevo Control {} is available (this is {VERSION}).", r.version)
+            ),
             row![
                 primary_button("View release", Some(Message::OpenUrl(r.url.clone()))),
                 plain_button("Not now", Message::DismissUpdate),
@@ -1728,6 +1762,12 @@ enum Glyph {
     Expand,
     Pin,
     Close,
+    /// triangle with an exclamation mark
+    Warn,
+    /// circle with a cross
+    Error,
+    /// circle with an i
+    Info,
 }
 
 struct GlyphDraw {
@@ -1797,6 +1837,28 @@ impl<Msg> canvas::Program<Msg> for GlyphDraw {
                 let d = r * 0.5;
                 f.stroke(&Path::line(Point::new(c.x - d, c.y - d), Point::new(c.x + d, c.y + d)), line);
                 f.stroke(&Path::line(Point::new(c.x - d, c.y + d), Point::new(c.x + d, c.y - d)), line);
+            }
+            Glyph::Warn => {
+                let tri = Path::new(|b| {
+                    b.move_to(Point::new(c.x, c.y - r * 0.88));
+                    b.line_to(Point::new(c.x + r * 0.98, c.y + r * 0.74));
+                    b.line_to(Point::new(c.x - r * 0.98, c.y + r * 0.74));
+                    b.close();
+                });
+                f.stroke(&tri, line.with_line_join(canvas::LineJoin::Round));
+                f.stroke(&Path::line(Point::new(c.x, c.y - r * 0.3), Point::new(c.x, c.y + r * 0.22)), line);
+                f.fill(&Path::circle(Point::new(c.x, c.y + r * 0.5), r * 0.09), self.color);
+            }
+            Glyph::Error => {
+                f.stroke(&Path::circle(c, r * 0.88), line);
+                let d = r * 0.3;
+                f.stroke(&Path::line(Point::new(c.x - d, c.y - d), Point::new(c.x + d, c.y + d)), line);
+                f.stroke(&Path::line(Point::new(c.x - d, c.y + d), Point::new(c.x + d, c.y - d)), line);
+            }
+            Glyph::Info => {
+                f.stroke(&Path::circle(c, r * 0.88), line);
+                f.fill(&Path::circle(Point::new(c.x, c.y - r * 0.4), r * 0.1), self.color);
+                f.stroke(&Path::line(Point::new(c.x, c.y - r * 0.1), Point::new(c.x, c.y + r * 0.42)), line);
             }
             Glyph::Pin => {
                 f.fill(&Path::circle(Point::new(c.x, c.y - r * 0.28), r * 0.4), self.color);
@@ -1946,12 +2008,12 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
         Setup::NotInstalled => {
             title = "The background service is not installed";
             body = body
-                .push(text("MechRevo Control reads the fans and changes profiles through a small system service (mechctl). Install the package for your system, or run packaging/install.sh from the release download.").size(13))
+                .push(notice_text(Glyph::Info, TEXT, 13, "MechRevo Control reads the fans and changes profiles through a small system service (mechctl). Install the package for your system, or run packaging/install.sh from the release download."))
                 .push(plain_button("Installation instructions", Message::OpenLink(INSTALL_URL)));
         }
         Setup::NeedsModule => {
             title = "A kernel module is missing";
-            body = body.push(text("The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel.").size(13));
+            body = body.push(notice_text(Glyph::Warn, TEXT, 13, "The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel."));
             if Fix::InstallModule.argv().is_some() {
                 body = body.push(wait("Install it", Fix::InstallModule)).push(
                     text("This uses your package manager and can take a minute while the module builds.")
@@ -1974,17 +2036,22 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
                 "It is also not set to start at boot."
             };
             body = body
-                .push(text(format!("Without it this window cannot show fan speeds or change profiles. {why}")).size(13))
+                .push(notice_text(
+                    Glyph::Warn,
+                    AMBER,
+                    13,
+                    format!("Without it this window cannot show fan speeds or change profiles. {why}"),
+                ))
                 .push(wait(on_label, Fix::TurnOn));
         }
         Setup::Failed { result } => {
             title = "The background service stopped with an error";
-            body = body.push(
-                text(format!(
-                    "Its last run ended with: {result}. Turning it on again usually fixes this."
-                ))
-                .size(13),
-            );
+            body = body.push(notice_text(
+                Glyph::Error,
+                TEXT,
+                13,
+                format!("Its last run ended with: {result}. Turning it on again usually fixes this."),
+            ));
             if let Some(j) = journal {
                 body = body
                     .push(
@@ -2000,7 +2067,12 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
         Setup::Starting => {
             title = "The background service is starting";
             body = body
-                .push(text("It should answer in a few seconds. If this stays, restart it.").size(13))
+                .push(notice_text(
+                    Glyph::Info,
+                    MUTED,
+                    13,
+                    "It should answer in a few seconds. If this stays, restart it.",
+                ))
                 .push(wait("Restart it", Fix::Restart));
         }
         Setup::Ready | Setup::Mismatch(_) => return column![].into(),
@@ -2009,14 +2081,15 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
     if let Some(b) = untested.filter(|_| !matches!(setup, Setup::NotInstalled)) {
         out = out.push(card(
             "This model has not been tested",
-            column![
-                text(format!(
+            column![notice_text(
+                Glyph::Warn,
+                AMBER,
+                13,
+                format!(
                     "MechRevo Control was built and tested on the Wujie 14XA (board {}). This laptop reports board \"{b}\". The service writes to the embedded controller, whose layout differs between models, so turn it on only if you accept that.",
                     health::TESTED_BOARD
-                ))
-                .size(13)
-                .color(AMBER)
-            ]
+                )
+            )]
             .into(),
         ));
     }
@@ -2033,10 +2106,14 @@ fn mismatch_card<'a>(daemon: &str, fixing: bool) -> Element<'a, Message> {
     card(
         "Update almost finished",
         column![
-            text(format!(
-                "The background service is still version {daemon}; this window is {VERSION}. Restart the service to finish updating."
-            ))
-            .size(13),
+            notice_text(
+                Glyph::Info,
+                TEXT,
+                13,
+                format!(
+                    "The background service is still version {daemon}; this window is {VERSION}. Restart the service to finish updating."
+                )
+            ),
             btn
         ]
         .spacing(10)
@@ -2057,7 +2134,11 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
         Setup::Mismatch(d) => {
             title = title.push(
                 row![
-                    text(format!("The background service is {d}.")).size(12).color(AMBER),
+                    notice(
+                        Glyph::Warn,
+                        12,
+                        text(format!("The background service is {d}.")).size(12).color(AMBER)
+                    ),
                     fix_button("Restart it", Fix::Restart, fixing),
                 ]
                 .spacing(10)
@@ -2067,7 +2148,11 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
         _ => {
             title = title.push(
                 row![
-                    text("The background service is not running.").size(12).color(AMBER),
+                    notice(
+                        Glyph::Warn,
+                        12,
+                        text("The background service is not running.").size(12).color(AMBER)
+                    ),
                     fix_button("Turn it on", Fix::TurnOn, fixing),
                 ]
                 .spacing(10)
