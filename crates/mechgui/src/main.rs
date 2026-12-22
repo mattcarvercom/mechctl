@@ -524,7 +524,7 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
     const PAD: f32 = 24.0;
     let h = match page {
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
-        Page::Settings => 567.0 + if login { 44.0 } else { 0.0 },
+        Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
             Setup::Ready => 820.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::Mismatch(_) => 959.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
@@ -1299,24 +1299,22 @@ impl App {
         if let update::State::Available(r) = &self.update {
             actions = actions.push(primary_button("View release", Some(Message::OpenUrl(r.url.clone()))));
         }
-        let updates = card(
+        let updates = card_info(
             "Updates",
+            "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.",
             column![
-                text("Look for a new release on GitHub:").size(13),
-                freq,
+                control_row_tip("Check", None, freq.into()),
                 text(status).size(13).color(MUTED),
-                actions,
-                text("Only GitHub's public release page is asked; nothing about you or this laptop is sent. Installing an update is done through your package manager or by downloading the release.")
-                    .size(12)
-                    .color(MUTED),
+                actions
             ]
             .spacing(10)
             .into(),
         );
 
         let mut window = column![
-            control_row(
+            control_row_tip(
                 "Closing",
+                Some("Closing the window hides it and leaves the tray icon running. The title bar's minimize button still minimizes normally: a program cannot redirect that to the tray."),
                 row![
                     seg_button("Keep in tray", s.keep_in_tray, Message::SetKeepInTray(true)),
                     seg_button("Quit", !s.keep_in_tray, Message::SetKeepInTray(false)),
@@ -1324,11 +1322,13 @@ impl App {
                 .spacing(8)
                 .into()
             ),
-            text("Closing the window hides it and leaves the tray icon. The title bar's minimize button still minimizes normally: a program cannot redirect that to the tray.")
-                .size(12)
-                .color(MUTED),
-            control_row(
+            control_row_tip(
                 "Always on top",
+                Some(if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    "Asks the desktop to keep the window above others. GNOME and some other Wayland desktops ignore this request from programs; if it has no effect, right-click the title bar and choose Always on Top."
+                } else {
+                    "Asks the desktop to keep the window above others."
+                }),
                 row![
                     seg_button("On", s.always_on_top, Message::SetOnTop(true)),
                     seg_button("Off", !s.always_on_top, Message::SetOnTop(false)),
@@ -1338,16 +1338,10 @@ impl App {
             ),
         ]
         .spacing(10);
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            window = window.push(
-                text("GNOME and some other Wayland desktops ignore this request from programs. If it has no effect, right-click the title bar and choose Always on Top.")
-                    .size(12)
-                    .color(MUTED),
-            );
-        }
         if let Some(on) = self.login {
-            window = window.push(control_row(
+            window = window.push(control_row_tip(
                 "Tray at login",
+                Some("Shows the tray icon when you log in."),
                 row![
                     seg_button("On", on, Message::SetLogin(true)),
                     seg_button("Off", !on, Message::SetLogin(false)),
@@ -1941,6 +1935,69 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(root_style)
         .into()
+}
+
+/// A small round "?" that explains itself on hover, so explanations do not crowd the page.
+fn info_icon<'a>(tip: &str) -> Element<'a, Message> {
+    let dot = container(
+        canvas(GlyphDraw {
+            kind: Glyph::Help,
+            color: MUTED,
+        })
+        .width(Length::Fixed(12.0))
+        .height(Length::Fixed(12.0)),
+    )
+    .padding(2)
+    .style(|_| container::Style {
+        background: Some(CARD_HI.into()),
+        border: Border {
+            color: LINE,
+            width: 1.0,
+            radius: 9.0.into(),
+        },
+        ..Default::default()
+    });
+    iced::widget::tooltip(
+        dot,
+        container(text(tip.to_string()).size(12))
+            .padding([6, 10])
+            .max_width(300)
+            .style(card_style),
+        iced::widget::tooltip::Position::Right,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Like `control_row`, with an optional explanation behind a "?" next to the label.
+fn control_row_tip<'a>(label: &str, tip: Option<&str>, body: Element<'a, Message>) -> Element<'a, Message> {
+    let mut l = row![text(label.to_string()).size(13).color(MUTED)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    if let Some(t) = tip {
+        l = l.push(info_icon(t));
+    }
+    row![container(l).width(Length::Fixed(132.0)), body]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// A card whose title carries a "?" with the explanation.
+fn card_info<'a>(title: &str, tip: &str, body: Element<'a, Message>) -> Element<'a, Message> {
+    container(
+        column![
+            row![text(title.to_string()).font(SEMI).size(13).color(MUTED), info_icon(tip)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            body
+        ]
+        .spacing(10),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .style(card_style)
+    .into()
 }
 
 fn control_row<'a>(label: &str, body: Element<'a, Message>) -> Element<'a, Message> {

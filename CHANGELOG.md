@@ -33,6 +33,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
   that size. The tray-at-login state and the service log are read before a window opens, so a page no longer changes size right after it appears.
 
 ### Changed
+- Settings: the long explanations moved behind small round "?" icons next to each label (hover to read), so the page shows just the controls.
 - The main window no longer shows the version at the bottom (it is on the About page). Escape goes back from About and Settings. The tray menu has Settings.
 - Main window no longer repeats the name: the window title says MechRevo Control, the header spells out "Mechanical Revolution Control" once in small text, and the footer shows only the version.
 - Each screen opens at the height its content needs (the setup screens, About and the main window no longer share one tall window) and resizes when

@@ -34,7 +34,7 @@ button to fix it (through the desktop's password dialog), instead of showing emp
 
 Three round buttons next to the battery status open the **mini window**, the **settings** and **About**. The mini window is just the history chart and the
 heat bars in a small window, for keeping an eye on temperatures while you work; its pin button asks the desktop to keep it on top. The chart can show the last 2, 5,
-10 or 15 minutes. Settings has: how often to look for a new release on GitHub (never, daily, weekly or monthly; it only asks GitHub's public release page, and
+10 or 15 minutes. Settings (hover the small "?" next to a label for its explanation) has: how often to look for a new release on GitHub (never, daily, weekly or monthly; it only asks GitHub's public release page, and
 there is a "Check now" button), whether closing the window keeps the app in the tray or quits it, always on top, and whether the tray starts at login.
 
 <p align="center">
