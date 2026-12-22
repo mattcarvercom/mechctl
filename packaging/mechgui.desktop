@@ -2,7 +2,11 @@
 Type=Application
 Name=MechRevo Control
 GenericName=Laptop power, fan and battery control
+GenericName[zh_CN]=笔记本电源、风扇和电池控制
+GenericName[zh_TW]=筆電電源、風扇與電池控制
 Comment=Power profile, fans and battery charge limit for Mechrevo laptops
+Comment[zh_CN]=机械革命笔记本的电源模式、风扇和电池充电上限
+Comment[zh_TW]=機械革命筆電的電源模式、風扇與電池充電上限
 Exec=/usr/local/bin/mechgui
 Icon=mechgui
 Terminal=false

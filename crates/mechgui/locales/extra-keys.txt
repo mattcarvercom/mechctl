@@ -1,0 +1,19 @@
+# Texts that reach the screen without a literal t!("...") next to them: names that come from the kernel, the
+# service or other tables. One per line.
+# battery states (the kernel's wording)
+Charging
+Discharging
+Not charging
+Full
+Unknown
+# fan profiles (the service's names)
+Auto
+Max
+# update frequency
+Never
+Daily
+Weekly
+Monthly
+# fan names
+Fan 1
+Fan 2

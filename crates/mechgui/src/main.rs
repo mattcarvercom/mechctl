@@ -1,5 +1,7 @@
 //! mechgui: tray icon (right-click to pick power/fan profiles) plus a window.
 
+#[macro_use]
+mod i18n;
 mod backend;
 mod health;
 mod icon;
@@ -178,15 +180,28 @@ fn charge_req(limit: Option<u8>, st: &Status) -> Request {
 const CHARGE_CHOICES: [Option<u8>; 5] = [None, Some(60), Some(70), Some(80), Some(90)];
 
 fn charge_label(l: Option<u8>) -> String {
-    l.map(|v| format!("{v}%")).unwrap_or_else(|| "Off".into())
+    l.map(|v| format!("{v}%")).unwrap_or_else(|| t!("Off"))
+}
+
+/// One entry of the language menu.
+#[derive(Clone, PartialEq)]
+struct LangChoice {
+    code: &'static str,
+    name: String,
+}
+
+impl std::fmt::Display for LangChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
 }
 
 fn pretty_power(n: &str) -> String {
     match n {
-        "power-saver" => "Power saver".into(),
-        "balanced" => "Balanced".into(),
-        "performance" => "Performance".into(),
-        o => o.into(),
+        "power-saver" => t!("Power saver"),
+        "balanced" => t!("Balanced"),
+        "performance" => t!("Performance"),
+        o => i18n::tr(o),
     }
 }
 
@@ -210,7 +225,7 @@ struct MechTray {
 fn rpm_line(st: &Status) -> String {
     let r: Vec<String> = st.fans.iter().filter_map(|f| f.rpm).map(|r| r.to_string()).collect();
     if r.is_empty() {
-        "RPM n/a".into()
+        t!("RPM n/a")
     } else {
         format!("{} RPM", r.join(" / "))
     }
@@ -219,15 +234,15 @@ fn rpm_line(st: &Status) -> String {
 fn summary(st: &Status) -> String {
     let power = st.power_profile.as_deref().map(pretty_power).unwrap_or_else(|| "?".into());
     let chg = match st.charge.as_ref().filter(|c| c.supported) {
-        Some(c) if c.enabled => format!(" · Limit {}%", c.limit),
+        Some(c) if c.enabled => format!(" · {}", t!("Limit {limit}%", limit = c.limit)),
         _ => String::new(),
     };
-    format!(
-        "{} · Fan {} · {}{}",
-        power,
-        st.fan_profile.as_deref().unwrap_or("?"),
-        rpm_line(st),
-        chg
+    t!(
+        "{power} · Fan {fan} · {rpm}{limit}",
+        power = power,
+        fan = st.fan_profile.as_deref().map_or("?".to_string(), i18n::tr),
+        rpm = rpm_line(st),
+        limit = chg
     )
 }
 
@@ -294,7 +309,7 @@ impl ksni::Tray for MechTray {
             // no daemon: the window explains why and can fix it
             v.push(
                 StandardItem {
-                    label: "Background service not running: open to set up".into(),
+                    label: t!("Background service not running: open to set up"),
                     activate: Box::new(|_| send(Event::Open)),
                     ..Default::default()
                 }
@@ -308,7 +323,7 @@ impl ksni::Tray for MechTray {
                 let opts: Vec<RadioItem> = names
                     .iter()
                     .map(|n| RadioItem {
-                        label: if pretty { pretty_power(n) } else { n.clone() },
+                        label: if pretty { pretty_power(n) } else { i18n::tr(n) },
                         ..Default::default()
                     })
                     .collect();
@@ -333,7 +348,7 @@ impl ksni::Tray for MechTray {
             };
         if !st.power_profiles.is_empty() {
             v.push(radio(
-                "Power profile",
+                &t!("Power profile"),
                 st.power_profiles.clone(),
                 st.power_profile.clone(),
                 |name| Request::SetPowerProfile { name },
@@ -342,7 +357,7 @@ impl ksni::Tray for MechTray {
         }
         if !st.fan_profiles.is_empty() {
             v.push(radio(
-                "Fan profile",
+                &t!("Fan profile"),
                 st.fan_profiles.clone(),
                 st.fan_profile.clone(),
                 |name| Request::SetFanProfile { name },
@@ -355,7 +370,7 @@ impl ksni::Tray for MechTray {
             let keep = c.limit;
             v.push(
                 SubMenu {
-                    label: "Battery charge limit".into(),
+                    label: t!("Battery charge limit"),
                     submenu: vec![
                         RadioGroup {
                             selected,
@@ -387,7 +402,7 @@ impl ksni::Tray for MechTray {
         v.push(MenuItem::Separator);
         v.push(
             StandardItem {
-                label: "Show window".into(),
+                label: t!("Show window"),
                 activate: Box::new(|_| send(Event::Open)),
                 ..Default::default()
             }
@@ -395,7 +410,7 @@ impl ksni::Tray for MechTray {
         );
         v.push(
             StandardItem {
-                label: "Settings".into(),
+                label: t!("Settings"),
                 activate: Box::new(|_| send(Event::Settings)),
                 ..Default::default()
             }
@@ -403,7 +418,7 @@ impl ksni::Tray for MechTray {
         );
         v.push(
             StandardItem {
-                label: "About".into(),
+                label: t!("About"),
                 activate: Box::new(|_| send(Event::About)),
                 ..Default::default()
             }
@@ -411,7 +426,7 @@ impl ksni::Tray for MechTray {
         );
         v.push(
             StandardItem {
-                label: "Quit".into(),
+                label: t!("Quit"),
                 activate: Box::new(|_| send(Event::Quit)),
                 ..Default::default()
             }
@@ -514,6 +529,7 @@ enum Message {
     DismissUpdate,
     SetKeepInTray(bool),
     SetOnTop(bool),
+    SetLanguage(String),
     Moved(Point),
     Copy(String),
     OpenLink(&'static str),
@@ -528,14 +544,15 @@ const WINDOW_W: f32 = 560.0;
 const MINI_W: f32 = 440.0;
 /// Explanation behind the "?" next to Power, with the live CPU speed.
 fn power_tip(cpu_khz: Option<(u32, u32)>) -> String {
-    let mut t = String::from(
-        "How hard the laptop may push. It changes the CPU's preference between speed and saving power and, where the laptop supports it, the power limits the firmware applies.\n\nPower saver: cooler and quieter, with a lower top CPU speed.\nBalanced: the everyday default.\nPerformance: the CPU favors speed and the firmware may allow more sustained power, so more heat and fan noise.\n\nThe wattage limits themselves are set by the BIOS and are not readable here.",
+    let mut t = t!(
+        "How hard the laptop may push. It changes the CPU's preference between speed and saving power and, where the laptop supports it, the power limits the firmware applies.\n\nPower saver: cooler and quieter, with a lower top CPU speed.\nBalanced: the everyday default.\nPerformance: the CPU favors speed and the firmware may allow more sustained power, so more heat and fan noise.\n\nThe wattage limits themselves are set by the BIOS and are not readable here."
     );
     if let Some((cur, max)) = cpu_khz {
-        t.push_str(&format!(
-            "\n\nRight now: the fastest CPU core runs at {:.1} GHz, and the profile allows up to {:.1} GHz.",
-            cur as f32 / 1e6,
-            max as f32 / 1e6
+        t.push_str("\n\n");
+        t.push_str(&t!(
+            "Right now: the fastest CPU core runs at {cur} GHz, and the profile allows up to {max} GHz.",
+            cur = format!("{:.1}", cur as f32 / 1e6),
+            max = format!("{:.1}", max as f32 / 1e6)
         ));
     }
     t
@@ -547,27 +564,48 @@ const MINI_WARN: f32 = 40.0;
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
 /// Measured from captures of each screen (content bottom, logical px) plus 24 px of slack; the content still
 /// scrolls if a message ever makes it taller.
+/// The measured height of a screen in the language in use, or the English one.
+fn tuned(key: &str, english: f32) -> f32 {
+    i18n::height(key).unwrap_or(english)
+}
+
 fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, login: bool, log: bool) -> f32 {
-    const PAD: f32 = 24.0;
+    // developer switch: `--shot-pad 240` gives the window room to spare, to measure how tall a screen really is
+    let pad: f32 = arg_value("--shot-pad").and_then(|v| v.parse().ok()).unwrap_or(24.0);
     let h = match page {
-        Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
-        Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
+        Page::About => {
+            if matches!(setup, Setup::Ready) {
+                tuned("about", 546.0)
+            } else {
+                tuned("about_warn", 571.0)
+            }
+        }
+        // measured with the "Tray at login" row; it is one line (44 px) tall
+        Page::Settings => tuned("settings_login", 484.0) - if login { 0.0 } else { 44.0 },
         Page::Main => match setup {
-            Setup::Ready => 718.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 857.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::NotInstalled => 284.0,
+            Setup::Ready => {
+                tuned("main_ready", 718.0)
+                    + if untested { tuned("untested_main", 44.0) } else { 0.0 }
+                    + if update_card { tuned("update_card", 122.0) } else { 0.0 }
+            }
+            Setup::Mismatch(_) => {
+                tuned("main_mismatch", 857.0)
+                    + if untested { tuned("untested_main", 44.0) } else { 0.0 }
+                    + if update_card { tuned("update_card", 122.0) } else { 0.0 }
+            }
+            Setup::NotInstalled => tuned("not_installed", 284.0),
             other => {
                 let base = match other {
-                    Setup::Starting => 251.0,
-                    Setup::NeedsModule => 338.0,
-                    Setup::Failed { .. } if log => 439.0,
-                    _ => 268.0, // stopped, failed without a log
+                    Setup::Starting => tuned("starting", 251.0),
+                    Setup::NeedsModule => tuned("needs_module", 338.0),
+                    Setup::Failed { .. } if log => tuned("failed_log", 439.0),
+                    _ => tuned("stopped", 268.0), // stopped, failed without a log
                 };
-                base + if untested { 129.0 } else { 0.0 }
+                base + if untested { tuned("untested_setup", 129.0) } else { 0.0 }
             }
         },
     };
-    (h + PAD).max(260.0)
+    (h + pad).max(260.0)
 }
 
 fn window_settings(size: iced::Size, on_top: bool, frameless: bool, pos: Option<Point>) -> window::Settings {
@@ -710,6 +748,8 @@ fn saved_position() -> Option<Point> {
 }
 
 fn boot() -> (App, Task<Message>) {
+    // developer switch: `--lang zh-CN` shows that language whatever the settings say (for screenshots)
+    i18n::set(&arg_value("--lang").unwrap_or_else(|| Settings::load().language));
     let status = status_any(Path::new(SOCKET_PATH));
     let tray = MechTray { status: status.clone() }
         .spawn()
@@ -857,7 +897,16 @@ impl App {
     fn wanted_size(&self) -> iced::Size {
         if self.mini {
             let healthy = matches!(self.setup, Setup::Ready | Setup::Mismatch(_));
-            return iced::Size::new(MINI_W, MINI_H + if healthy { 0.0 } else { MINI_WARN });
+            let h = if healthy {
+                tuned("mini", MINI_H)
+            } else {
+                tuned("mini_warn", MINI_H + MINI_WARN)
+            };
+            // developer switch (see height_for): room to spare while measuring
+            let extra = arg_value("--shot-pad")
+                .and_then(|v| v.parse::<f32>().ok())
+                .map_or(0.0, |p| p - 24.0);
+            return iced::Size::new(MINI_W, h + extra);
         }
         iced::Size::new(
             WINDOW_W,
@@ -1081,6 +1130,13 @@ impl App {
                 }
                 Task::none()
             }
+            Message::SetLanguage(code) => {
+                self.settings.language = code;
+                self.settings.save();
+                i18n::set(&self.settings.language);
+                self.sync_tray(); // the tray menu is built from the same texts
+                Task::none()
+            }
             Message::SetKeepInTray(b) => {
                 self.settings.keep_in_tray = b;
                 self.settings.save();
@@ -1248,24 +1304,24 @@ impl App {
         let batt = st
             .battery
             .as_ref()
-            .map(|b| format!("{}%  {}", b.percent, b.status))
+            .map(|b| format!("{}%  {}", b.percent, i18n::tr(&b.status)))
             .unwrap_or_default();
         c = c.push(
             row![
                 // the window title already says MechRevo Control: spell it out once here, small
-                text(APP_EXPANDED).font(BOLD).size(13).color(MUTED),
+                text(t!("Mechanical Revolution Control")).font(BOLD).size(13).color(MUTED),
                 container(text(batt).size(13).color(MUTED))
                     .width(Length::Fill)
                     .align_x(Alignment::End),
-                icon_button(Glyph::Gear, "Settings", Message::ShowPage(Page::Settings), false),
-                icon_button(Glyph::Help, "About", Message::ShowPage(Page::About), false),
+                icon_button(Glyph::Gear, &t!("Settings"), Message::ShowPage(Page::Settings), false),
+                icon_button(Glyph::Help, &t!("About"), Message::ShowPage(Page::About), false),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
         );
 
         if self.busy {
-            c = c.push(text("Applying...").size(13).color(MUTED));
+            c = c.push(text(t!("Applying...")).size(13).color(MUTED));
         }
         if let Some(e) = &self.error {
             c = c.push(error_row(e, self.error_cmd.as_deref()));
@@ -1294,7 +1350,10 @@ impl App {
                 Glyph::Warn,
                 AMBER,
                 13,
-                format!("This laptop (board {b}) is not the tested model; fan and charge control may misbehave."),
+                t!(
+                    "This laptop (board {b}) is not the tested model; fan and charge control may misbehave.",
+                    b = b
+                ),
             ));
         }
 
@@ -1302,21 +1361,21 @@ impl App {
         if healthy {
             let power_tip = power_tip(self.cpu_khz);
             let mut controls: Column<Message> = column![control_row_tip(
-                "Power",
+                &t!("Power"),
                 Some(&power_tip),
                 self.choices(&st.power_profiles, st.power_profile.as_deref(), true)
             )]
             .spacing(10);
             controls = controls.push(control_row_tip(
-                "Fans",
-                Some("Auto is the firmware's own fan curve. Max runs both fans at 100%."),
+                &t!("Fans"),
+                Some(&t!("Auto is the firmware's own fan curve. Max runs both fans at 100%.")),
                 self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false),
             ));
             if let Some(ch) = &st.charge {
                 let tip = charge_tip(ch, st.battery.as_ref().map(|b| b.percent));
-                controls = controls.push(control_row_tip("Charge limit", Some(&tip), self.charge_choices(ch)));
+                controls = controls.push(control_row_tip(&t!("Charge limit"), Some(&tip), self.charge_choices(ch)));
             }
-            c = c.push(card("Controls", controls.into()));
+            c = c.push(card(&t!("Controls"), controls.into()));
         }
 
         // fans
@@ -1329,7 +1388,7 @@ impl App {
                 fans = fans.push(
                     container(
                         column![
-                            row![text("●").size(12).color(fan_color(i)), text(f.label.clone()).size(13)]
+                            row![text("●").size(12).color(fan_color(i)), text(i18n::tr(&f.label)).size(13)]
                                 .spacing(5)
                                 .align_y(Alignment::Center),
                             container(
@@ -1341,7 +1400,7 @@ impl App {
                                 .length(Length::Fill)
                                 .girth(6)
                                 .style(bar_style(ACCENT)),
-                            text(format!("duty {duty:.0}%")).size(12).color(MUTED),
+                            text(t!("duty {duty}%", duty = format!("{duty:.0}"))).size(12).color(MUTED),
                         ]
                         .spacing(6),
                     )
@@ -1351,9 +1410,9 @@ impl App {
                 );
             }
             if st.fans.is_empty() {
-                fans = fans.push(text("Fans not readable (is acpi_call loaded?)").size(13).color(MUTED));
+                fans = fans.push(text(t!("Fans not readable (is acpi_call loaded?)")).size(13).color(MUTED));
             }
-            c = c.push(card("Fans", fans.into()));
+            c = c.push(card(&t!("Fans"), fans.into()));
 
             // history
             let chart = canvas(Chart {
@@ -1367,10 +1426,10 @@ impl App {
                 container(
                     column![
                         row![
-                            text("History").font(SEMI).size(13).color(MUTED),
+                            text(t!("History")).font(SEMI).size(13).color(MUTED),
                             icon_button_at(
                                 Glyph::Mini,
-                                "Mini window",
+                                &t!("Mini window"),
                                 Message::ToggleMini,
                                 false,
                                 iced::widget::tooltip::Position::Right
@@ -1391,7 +1450,7 @@ impl App {
 
         // temperatures
         if temps_now(st).iter().any(Option::is_some) {
-            c = c.push(card("Temperatures", temp_rows(st)));
+            c = c.push(card(&t!("Temperatures"), temp_rows(st)));
         }
 
         container(scrollable(c))
@@ -1426,10 +1485,10 @@ impl App {
             container({
                 let mut r = row![].spacing(8);
                 if backend::can_pin() {
-                    r = r.push(icon_button(Glyph::Pin, "Keep on top", Message::SetOnTop(!on_top), on_top));
+                    r = r.push(icon_button(Glyph::Pin, &t!("Keep on top"), Message::SetOnTop(!on_top), on_top));
                 }
-                r.push(icon_button(Glyph::Expand, "Full window", Message::ToggleMini, false))
-                    .push(icon_button(Glyph::Close, "Close", Message::CloseWindow, false))
+                r.push(icon_button(Glyph::Expand, &t!("Full window"), Message::ToggleMini, false))
+                    .push(icon_button(Glyph::Close, &t!("Close"), Message::CloseWindow, false))
             })
             .width(Length::Fill)
             .align_x(Alignment::End),
@@ -1449,12 +1508,30 @@ impl App {
                 Glyph::Warn,
                 AMBER,
                 12,
-                "Fans: the background service is not running (open the full window to fix it).",
+                t!("Fans: the background service is not running (open the full window to fix it)."),
             ));
         }
         // no title bar here, so any press that is not on a button drags the window
         iced::widget::mouse_area(container(c).width(Length::Fill).height(Length::Fill).style(mini_style))
             .on_press(Message::DragWindow)
+            .into()
+    }
+
+    /// The language menu: Automatic, then each language under its own name.
+    fn language_picker<'a>(&self) -> Element<'a, Message> {
+        let mut options = vec![LangChoice {
+            code: i18n::AUTO,
+            name: t!("Automatic"),
+        }];
+        options.extend(i18n::LANGS.iter().map(|(code, name, _)| LangChoice {
+            code,
+            name: (*name).to_string(),
+        }));
+        let chosen = options.iter().find(|o| o.code == self.settings.language).cloned();
+        iced::widget::pick_list(options, chosen, |c: LangChoice| Message::SetLanguage(c.code.to_string()))
+            .text_size(14)
+            .padding([6, 10])
+            .width(Length::Fixed(200.0))
             .into()
     }
 
@@ -1465,35 +1542,37 @@ impl App {
         let checked = if s.last_update_check == 0 {
             String::new()
         } else {
-            format!(" Checked {}.", ago(s.last_update_check, now))
+            format!(" {}", t!("Checked {when}.", when = ago(s.last_update_check, now)))
         };
 
         let mut freq = row![].spacing(8);
         for f in UpdateCheck::ALL {
-            freq = freq.push(seg_button(f.label(), s.update_check == f, Message::SetUpdateCheck(f)));
+            freq = freq.push(seg_button(&i18n::tr(f.label()), s.update_check == f, Message::SetUpdateCheck(f)));
         }
         let status = match &self.update {
-            update::State::Unknown if s.last_update_check == 0 => "Not checked yet.".to_string(),
-            update::State::Unknown => format!("Last check {}.", ago(s.last_update_check, now)),
-            update::State::Checking => "Checking...".to_string(),
-            update::State::UpToDate => format!("You have the latest version.{checked}"),
-            update::State::Available(r) => format!("Version {} is available.{checked}", r.version),
+            update::State::Unknown if s.last_update_check == 0 => t!("Not checked yet."),
+            update::State::Unknown => t!("Last check {when}.", when = ago(s.last_update_check, now)),
+            update::State::Checking => t!("Checking..."),
+            update::State::UpToDate => format!("{}{checked}", t!("You have the latest version.")),
+            update::State::Available(r) => format!("{}{checked}", t!("Version {v} is available.", v = r.version)),
             update::State::Failed(e) => e.clone(),
         };
         let mut actions = row![if checking {
-            primary_button("Checking...", None)
+            primary_button(&t!("Checking..."), None)
         } else {
-            plain_button("Check now", Message::CheckUpdate)
+            plain_button(&t!("Check now"), Message::CheckUpdate)
         }]
         .spacing(8);
         if let update::State::Available(r) = &self.update {
-            actions = actions.push(primary_button("View release", Some(Message::OpenUrl(r.url.clone()))));
+            actions = actions.push(primary_button(&t!("View release"), Some(Message::OpenUrl(r.url.clone()))));
         }
         let updates = card_info(
-            "Updates",
-            "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.",
+            &t!("Updates"),
+            &t!(
+                "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release."
+            ),
             column![
-                control_row_tip("Check", None, freq.into()),
+                control_row_tip(&t!("Check"), None, freq.into()),
                 text(status).size(13).color(MUTED),
                 actions
             ]
@@ -1502,61 +1581,62 @@ impl App {
         );
 
         let mut window = column![
+            control_row_tip(&t!("Language"), Some(&t!("Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.")), self.language_picker()),
             control_row_tip(
-                "Closing",
-                Some("Closing the window hides it and leaves the tray icon running. The title bar's minimize button still minimizes normally: a program cannot redirect that to the tray."),
+                &t!("Closing"),
+                Some(&t!("Closing the window hides it and leaves the tray icon running. The title bar's minimize button still minimizes normally: a program cannot redirect that to the tray.")),
                 row![
-                    seg_button("Keep in tray", s.keep_in_tray, Message::SetKeepInTray(true)),
-                    seg_button("Quit", !s.keep_in_tray, Message::SetKeepInTray(false)),
+                    seg_button(&t!("Keep in tray"), s.keep_in_tray, Message::SetKeepInTray(true)),
+                    seg_button(&t!("Quit"), !s.keep_in_tray, Message::SetKeepInTray(false)),
                 ]
                 .spacing(8)
                 .into()
             ),
             control_row_tip(
-                "Always on top",
-                Some(if !backend::can_pin() {
-                    "This desktop does not let a program stay above other windows, and the X11 compatibility layer (XWayland) that would allow it is not available."
+                &t!("Always on top"),
+                Some(&if !backend::can_pin() {
+                    t!("This desktop does not let a program stay above other windows, and the X11 compatibility layer (XWayland) that would allow it is not available.")
                 } else if backend::forced_x11() {
-                    "Keeps the window above others. This desktop only allows that for X11 programs, so mechgui is running through its X11 compatibility layer (XWayland). Turning this off takes effect at once and mechgui goes back to normal the next time it starts. The window can look a little larger meanwhile."
+                    t!("Keeps the window above others. This desktop only allows that for X11 programs, so mechgui is running through its X11 compatibility layer (XWayland). Turning this off takes effect at once and mechgui goes back to normal the next time it starts. The window can look a little larger meanwhile.")
                 } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                    "Keeps the window above others. This desktop only allows that for X11 programs, so turning it on restarts mechgui through its X11 compatibility layer (XWayland). The window can look a little larger."
+                    t!("Keeps the window above others. This desktop only allows that for X11 programs, so turning it on restarts mechgui through its X11 compatibility layer (XWayland). The window can look a little larger.")
                 } else {
-                    "Keeps the window above others."
+                    t!("Keeps the window above others.")
                 }),
                 if backend::can_pin() {
                     row![
-                        seg_button("On", s.always_on_top, Message::SetOnTop(true)),
-                        seg_button("Off", !s.always_on_top, Message::SetOnTop(false)),
+                        seg_button(&t!("On"), s.always_on_top, Message::SetOnTop(true)),
+                        seg_button(&t!("Off"), !s.always_on_top, Message::SetOnTop(false)),
                     ]
                     .spacing(8)
                     .into()
                 } else {
-                    text("Not available here").size(13).color(MUTED).into()
+                    text(t!("Not available here")).size(13).color(MUTED).into()
                 }
             ),
         ]
         .spacing(10);
         if let Some(on) = self.login {
             window = window.push(control_row_tip(
-                "Tray at login",
-                Some("Shows the tray icon when you log in."),
+                &t!("Tray at login"),
+                Some(&t!("Shows the tray icon when you log in.")),
                 row![
-                    seg_button("On", on, Message::SetLogin(true)),
-                    seg_button("Off", !on, Message::SetLogin(false)),
+                    seg_button(&t!("On"), on, Message::SetLogin(true)),
+                    seg_button(&t!("Off"), !on, Message::SetLogin(false)),
                 ]
                 .spacing(8)
                 .into(),
             ));
         }
 
-        let mut body: Column<Message> = column![text("Settings").font(BOLD).size(22)].spacing(12).padding(16);
+        let mut body: Column<Message> = column![text(t!("Settings")).font(BOLD).size(22)].spacing(12).padding(16);
         if let Some(e) = &self.error {
             body = body.push(error_row(e, self.error_cmd.as_deref()));
         }
         body = body
             .push(updates)
-            .push(card("Window", window.into()))
-            .push(plain_button("Back", Message::ShowPage(Page::Main)));
+            .push(card(&t!("Window"), window.into()))
+            .push(plain_button(&t!("Back"), Message::ShowPage(Page::Main)));
         container(scrollable(body))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -1581,11 +1661,11 @@ impl App {
 
     fn choices<'a>(&self, names: &'a [String], active: Option<&str>, power: bool) -> Element<'a, Message> {
         if names.is_empty() {
-            return text("unavailable").size(13).color(MUTED).into();
+            return text(t!("unavailable")).size(13).color(MUTED).into();
         }
         let mut r = row![].spacing(8);
         for n in names {
-            let label = if power { pretty_power(n) } else { n.clone() };
+            let label = if power { pretty_power(n) } else { i18n::tr(n) };
             let selected = active == Some(n.as_str());
             let mut b = button(text(label).font(SEMI).size(14)).padding([8, 16]).style(seg_style(selected));
             if !self.busy {
@@ -1622,7 +1702,7 @@ fn seg_button<'a>(label: &str, selected: bool, msg: Message) -> Element<'a, Mess
 /// A small button that runs a fix through the password dialog.
 fn fix_button<'a>(label: &str, fix: Fix, fixing: bool) -> Element<'a, Message> {
     if fixing {
-        small_button("Waiting...", Message::Recheck)
+        small_button(&t!("Waiting..."), Message::Recheck)
     } else {
         small_button(label, Message::Fix(fix))
     }
@@ -1662,24 +1742,28 @@ fn notice_text<'a>(kind: Glyph, text_color: Color, size: u32, msg: impl ToString
 fn error_row<'a>(e: &str, cmd: Option<&str>) -> Element<'a, Message> {
     let mut r = row![notice_text(Glyph::Error, WARM, 13, e)].spacing(8).align_y(Alignment::Center);
     if let Some(c) = cmd {
-        r = r.push(small_button("Copy command", Message::Copy(c.to_string())));
+        r = r.push(small_button(&t!("Copy command"), Message::Copy(c.to_string())));
     }
     r.into()
 }
 
 fn update_card<'a>(r: &update::Release) -> Element<'a, Message> {
     card(
-        "Update available",
+        &t!("Update available"),
         column![
             notice_text(
                 Glyph::Info,
                 TEXT,
                 13,
-                format!("MechRevo Control {} is available (this is {VERSION}).", r.version)
+                t!(
+                    "MechRevo Control {v} is available (this is {current}).",
+                    v = r.version,
+                    current = VERSION
+                )
             ),
             row![
-                primary_button("View release", Some(Message::OpenUrl(r.url.clone()))),
-                plain_button("Not now", Message::DismissUpdate),
+                primary_button(&t!("View release"), Some(Message::OpenUrl(r.url.clone()))),
+                plain_button(&t!("Not now"), Message::DismissUpdate),
             ]
             .spacing(8),
         ]
@@ -1692,24 +1776,24 @@ fn update_card<'a>(r: &update::Release) -> Element<'a, Message> {
 fn ago(then: u64, now: u64) -> String {
     let d = now.saturating_sub(then);
     match d {
-        0..=89 => "just now".into(),
-        90..=3599 => format!("{} min ago", d / 60),
-        3600..=86_399 => format!("{} h ago", d / 3600),
-        _ => format!("{} days ago", d / 86_400),
+        0..=89 => t!("just now"),
+        90..=3599 => t!("{n} min ago", n = d / 60),
+        3600..=86_399 => t!("{n} h ago", n = d / 3600),
+        _ => t!("{n} days ago", n = d / 86_400),
     }
 }
 
 fn range_label(secs: u32, short: bool) -> String {
     if short {
-        format!("{}m", secs / 60)
+        t!("{n}m", n = secs / 60)
     } else {
-        format!("{} min", secs / 60)
+        t!("{n} min", n = secs / 60)
     }
 }
 
 fn legend_compact<'a>() -> Element<'a, Message> {
     let one = |i: usize| {
-        row![text("●").size(12).color(fan_color(i)), text(format!("Fan {}", i + 1)).size(12)]
+        row![text("●").size(12).color(fan_color(i)), text(t!("Fan {n}", n = i + 1)).size(12)]
             .spacing(5)
             .align_y(Alignment::Center)
     };
@@ -1889,17 +1973,11 @@ fn round_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
     }
 }
 
-fn icon_button<'a>(kind: Glyph, tip: &'static str, msg: Message, active: bool) -> Element<'a, Message> {
+fn icon_button<'a>(kind: Glyph, tip: &str, msg: Message, active: bool) -> Element<'a, Message> {
     icon_button_at(kind, tip, msg, active, iced::widget::tooltip::Position::Bottom)
 }
 
-fn icon_button_at<'a>(
-    kind: Glyph,
-    tip: &'static str,
-    msg: Message,
-    active: bool,
-    at: iced::widget::tooltip::Position,
-) -> Element<'a, Message> {
+fn icon_button_at<'a>(kind: Glyph, tip: &str, msg: Message, active: bool, at: iced::widget::tooltip::Position) -> Element<'a, Message> {
     let color = if active { ACCENT_HI } else { MUTED };
     let b = button(
         canvas(GlyphDraw { kind, color })
@@ -1909,7 +1987,7 @@ fn icon_button_at<'a>(
     .padding(5)
     .style(round_style(active))
     .on_press(msg);
-    iced::widget::tooltip(b, container(text(tip).size(12)).padding([3, 8]).style(card_style), at)
+    iced::widget::tooltip(b, container(text(tip.to_string()).size(12)).padding([3, 8]).style(card_style), at)
         .gap(6)
         .into()
 }
@@ -1997,26 +2075,30 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
     let mut body: Column<Message> = column![].spacing(10);
     let wait = |label: &str, fix: Fix| {
         if fixing {
-            primary_button("Waiting...", None)
+            primary_button(&t!("Waiting..."), None)
         } else {
             primary_button(label, Some(Message::Fix(fix)))
         }
     };
-    let on_label = if untested.is_some() { "Turn it on anyway" } else { "Turn it on" };
-    let title;
+    let on_label = if untested.is_some() {
+        t!("Turn it on anyway")
+    } else {
+        t!("Turn it on")
+    };
+    let title: String;
     match setup {
         Setup::NotInstalled => {
-            title = "The background service is not installed";
+            title = t!("The background service is not installed");
             body = body
-                .push(notice_text(Glyph::Info, TEXT, 13, "MechRevo Control reads the fans and changes profiles through a small system service (mechctl). Install the package for your system, or run packaging/install.sh from the release download."))
-                .push(plain_button("Installation instructions", Message::OpenLink(INSTALL_URL)));
+                .push(notice_text(Glyph::Info, TEXT, 13, t!("MechRevo Control reads the fans and changes profiles through a small system service (mechctl). Install the package for your system, or run packaging/install.sh from the release download.")))
+                .push(plain_button(&t!("Installation instructions"), Message::OpenLink(INSTALL_URL)));
         }
         Setup::NeedsModule => {
-            title = "A kernel module is missing";
-            body = body.push(notice_text(Glyph::Warn, TEXT, 13, "The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel."));
+            title = t!("A kernel module is missing");
+            body = body.push(notice_text(Glyph::Warn, TEXT, 13, t!("The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel.")));
             if Fix::InstallModule.argv().is_some() {
-                body = body.push(wait("Install it", Fix::InstallModule)).push(
-                    text("This uses your package manager and can take a minute while the module builds.")
+                body = body.push(wait(&t!("Install it"), Fix::InstallModule)).push(
+                    text(t!("This uses your package manager and can take a minute while the module builds."))
                         .size(12)
                         .color(MUTED),
                 );
@@ -2024,33 +2106,36 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
                 let hint = health::module_hint();
                 body = body
                     .push(text(hint.clone()).size(13).color(ACCENT_HI))
-                    .push(small_button("Copy", Message::Copy(hint)));
+                    .push(small_button(&t!("Copy"), Message::Copy(hint)));
             }
-            body = body.push(plain_button("Check again", Message::Recheck));
+            body = body.push(plain_button(&t!("Check again"), Message::Recheck));
         }
         Setup::Stopped { enabled } => {
-            title = "The background service is not running";
+            title = t!("The background service is not running");
             let why = if *enabled {
-                "It is set to start at boot, but is not running right now."
+                t!("It is set to start at boot, but is not running right now.")
             } else {
-                "It is also not set to start at boot."
+                t!("It is also not set to start at boot.")
             };
             body = body
                 .push(notice_text(
                     Glyph::Warn,
                     AMBER,
                     13,
-                    format!("Without it this window cannot show fan speeds or change profiles. {why}"),
+                    t!("Without it this window cannot show fan speeds or change profiles. {why}", why = why),
                 ))
-                .push(wait(on_label, Fix::TurnOn));
+                .push(wait(&on_label, Fix::TurnOn));
         }
         Setup::Failed { result } => {
-            title = "The background service stopped with an error";
+            title = t!("The background service stopped with an error");
             body = body.push(notice_text(
                 Glyph::Error,
                 TEXT,
                 13,
-                format!("Its last run ended with: {result}. Turning it on again usually fixes this."),
+                t!(
+                    "Its last run ended with: {result}. Turning it on again usually fixes this.",
+                    result = result
+                ),
             ));
             if let Some(j) = journal {
                 body = body
@@ -2060,34 +2145,35 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
                             .width(Length::Fill)
                             .style(inner_style),
                     )
-                    .push(small_button("Copy log", Message::Copy(j.to_string())));
+                    .push(small_button(&t!("Copy log"), Message::Copy(j.to_string())));
             }
-            body = body.push(wait("Try again", Fix::TurnOn));
+            body = body.push(wait(&t!("Try again"), Fix::TurnOn));
         }
         Setup::Starting => {
-            title = "The background service is starting";
+            title = t!("The background service is starting");
             body = body
                 .push(notice_text(
                     Glyph::Info,
                     MUTED,
                     13,
-                    "It should answer in a few seconds. If this stays, restart it.",
+                    t!("It should answer in a few seconds. If this stays, restart it."),
                 ))
-                .push(wait("Restart it", Fix::Restart));
+                .push(wait(&t!("Restart it"), Fix::Restart));
         }
         Setup::Ready | Setup::Mismatch(_) => return column![].into(),
     }
-    let mut out: Column<Message> = column![card(title, body.into())].spacing(10);
+    let mut out: Column<Message> = column![card(&title, body.into())].spacing(10);
     if let Some(b) = untested.filter(|_| !matches!(setup, Setup::NotInstalled)) {
         out = out.push(card(
-            "This model has not been tested",
+            &t!("This model has not been tested"),
             column![notice_text(
                 Glyph::Warn,
                 AMBER,
                 13,
-                format!(
-                    "MechRevo Control was built and tested on the Wujie 14XA (board {}). This laptop reports board \"{b}\". The service writes to the embedded controller, whose layout differs between models, so turn it on only if you accept that.",
-                    health::TESTED_BOARD
+                t!(
+                    "MechRevo Control was built and tested on the Wujie 14XA (board {tested}). This laptop reports board \"{b}\". The service writes to the embedded controller, whose layout differs between models, so turn it on only if you accept that.",
+                    tested = health::TESTED_BOARD,
+                    b = b
                 )
             )]
             .into(),
@@ -2099,19 +2185,21 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: 
 /// The daemon is running, but is not the build this window came with (an update did not restart it).
 fn mismatch_card<'a>(daemon: &str, fixing: bool) -> Element<'a, Message> {
     let btn = if fixing {
-        primary_button("Waiting for permission...", None)
+        primary_button(&t!("Waiting for permission..."), None)
     } else {
-        primary_button("Restart the service", Some(Message::Fix(Fix::Restart)))
+        primary_button(&t!("Restart the service"), Some(Message::Fix(Fix::Restart)))
     };
     card(
-        "Update almost finished",
+        &t!("Update almost finished"),
         column![
             notice_text(
                 Glyph::Info,
                 TEXT,
                 13,
-                format!(
-                    "The background service is still version {daemon}; this window is {VERSION}. Restart the service to finish updating."
+                t!(
+                    "The background service is still version {daemon}; this window is {current}. Restart the service to finish updating.",
+                    daemon = daemon,
+                    current = VERSION
                 )
             ),
             btn
@@ -2124,8 +2212,8 @@ fn mismatch_card<'a>(daemon: &str, fixing: bool) -> Element<'a, Message> {
 fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
     let mut title = column![
         text(APP_NAME).font(BOLD).size(30),
-        text(APP_EXPANDED).size(14).color(MUTED),
-        text(format!("Version {VERSION}")).size(13).color(MUTED),
+        text(t!("Mechanical Revolution Control")).size(14).color(MUTED),
+        text(t!("Version {v}", v = VERSION)).size(13).color(MUTED),
     ]
     .spacing(2);
     // only take up room when there is something to say, and say it with a button
@@ -2137,9 +2225,9 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
                     notice(
                         Glyph::Warn,
                         12,
-                        text(format!("The background service is {d}.")).size(12).color(AMBER)
+                        text(t!("The background service is {d}.", d = d)).size(12).color(AMBER)
                     ),
-                    fix_button("Restart it", Fix::Restart, fixing),
+                    fix_button(&t!("Restart it"), Fix::Restart, fixing),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -2151,9 +2239,9 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
                     notice(
                         Glyph::Warn,
                         12,
-                        text("The background service is not running.").size(12).color(AMBER)
+                        text(t!("The background service is not running.")).size(12).color(AMBER)
                     ),
-                    fix_button("Turn it on", Fix::TurnOn, fixing),
+                    fix_button(&t!("Turn it on"), Fix::TurnOn, fixing),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -2162,10 +2250,10 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
     }
     let body = column![
         title,
-        text("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA (AMD Ryzen 7 H 255).")
+        text(t!("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA (AMD Ryzen 7 H 255)."))
             .size(14),
         card(
-            "Author",
+            &t!("Author"),
             column![
                 text("mattcarvercom").font(SEMI).size(16),
                 button(text("github.com/mattcarvercom").size(14))
@@ -2177,30 +2265,30 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
             .into()
         ),
         card(
-            "What it controls",
+            &t!("What it controls"),
             column![
-                text("Power profile: through power-profiles-daemon.").size(13),
-                text("Fans: the firmware's Auto curve, or Max (both fans 100%).").size(13),
-                text("Battery charge limit: holds the battery near 60 to 90% on AC.").size(13),
+                text(t!("Power profile: through power-profiles-daemon.")).size(13),
+                text(t!("Fans: the firmware's Auto curve, or Max (both fans 100%).")).size(13),
+                text(t!("Battery charge limit: holds the battery near 60 to 90% on AC.")).size(13),
             ]
             .spacing(4)
             .into()
         ),
         card(
-            "License and credits",
+            &t!("License and credits"),
             column![
                 text("Apache-2.0.").size(13),
-                text("Typeface: Manrope, SIL Open Font License 1.1, by the Manrope Project Authors.")
+                text(t!("Typeface: Manrope, SIL Open Font License 1.1, by the Manrope Project Authors."))
                     .size(13)
                     .color(MUTED),
-                text("Colour accent after mechrevo.com. Not affiliated with Mechrevo.")
+                text(t!("Colour accent after mechrevo.com. Not affiliated with Mechrevo."))
                     .size(13)
                     .color(MUTED)
             ]
             .spacing(4)
             .into()
         ),
-        plain_button("Back", Message::ShowPage(Page::Main)),
+        plain_button(&t!("Back"), Message::ShowPage(Page::Main)),
     ]
     .spacing(12)
     .padding(16);
@@ -2217,18 +2305,18 @@ fn charge_tip(ch: &mech_core::ChargeStatus, battery: Option<u8>) -> String {
         return ch
             .note
             .clone()
-            .unwrap_or_else(|| "The charge limit is unavailable on this laptop.".into());
+            .unwrap_or_else(|| t!("The charge limit is unavailable on this laptop."));
     }
     if !ch.enabled {
-        return "No limit: the battery charges all the way to 100% when plugged in.".into();
+        return t!("No limit: the battery charges all the way to 100% when plugged in.");
     }
     let l = ch.limit;
-    let mut t = format!(
-        "Stops charging near {l}% while plugged in. If the battery is already above {l}%, it is not drained to get there: \
-         plugged in, the laptop runs from the charger and the battery stays where it is. It only comes down toward {l}% when you unplug and use it."
+    let mut t = t!(
+        "Stops charging near {l}% while plugged in. If the battery is already above {l}%, it is not drained to get there: plugged in, the laptop runs from the charger and the battery stays where it is. It only comes down toward {l}% when you unplug and use it.",
+        l = l
     );
     if ch.holding {
-        t.push_str(&format!(" Holding at {}% now.", battery.unwrap_or(l)));
+        t.push_str(&format!(" {}", t!("Holding at {pct}% now.", pct = battery.unwrap_or(l))));
     }
     if let Some(n) = &ch.note {
         t.push(' ');
@@ -2397,7 +2485,7 @@ impl<Msg> canvas::Program<Msg> for Chart {
             let x = x_at(age);
             f.stroke(&canvas::Path::line(Point::new(x, y0), Point::new(x, y1)), grid);
             let text = if age == 0.0 {
-                "now".to_string()
+                t!("now")
             } else {
                 format!("-{}:{:02}", (age as u32) / 60, (age as u32) % 60)
             };
@@ -2555,7 +2643,7 @@ fn main() -> iced::Result {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--page about|settings] [--mini] [--demo-update VERSION] [--demo-setup STATE] [--demo-board NAME], --dump-icons FILE, --dump-app-icon DIR\n  (--demo-setup: ready, mismatch, not-installed, needs-module, stopped, stopped-enabled, failed, starting)"
+            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--shot-pad PX] [--lang CODE] [--page about|settings] [--mini] [--demo-update VERSION] [--demo-setup STATE] [--demo-board NAME], --dump-icons FILE, --dump-app-icon DIR\n  (--demo-setup: ready, mismatch, not-installed, needs-module, stopped, stopped-enabled, failed, starting)"
         );
         return Ok(());
     }

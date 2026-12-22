@@ -195,8 +195,8 @@ fn hint_for(os_release: &str) -> String {
     match distro(os_release) {
         Distro::Arch => "sudo pacman -S acpi_call-dkms".into(),
         Distro::Debian => "sudo apt install acpi-call-dkms".into(),
-        Distro::Fedora => "install akmod-acpi_call (RPM Fusion)".into(),
-        Distro::Other => "install the acpi_call kernel module (acpi-call-dkms or similar)".into(),
+        Distro::Fedora => t!("install akmod-acpi_call (RPM Fusion)"),
+        Distro::Other => t!("install the acpi_call kernel module (acpi-call-dkms or similar)"),
     }
 }
 
@@ -257,7 +257,7 @@ fn pkexec(args: &[String]) -> Result<(), String> {
             let err = String::from_utf8_lossy(&out.stderr);
             let err = err.trim();
             Err(if err.is_empty() {
-                "the command failed".into()
+                t!("the command failed")
             } else {
                 err.to_string()
             })
@@ -269,14 +269,14 @@ fn pkexec(args: &[String]) -> Result<(), String> {
 pub fn run_fix(fix: Fix) -> Result<(), FixError> {
     let Some(args) = fix.argv() else {
         return Err(FixError {
-            message: "This distribution is not one the window knows how to install the module on.".into(),
+            message: t!("This distribution is not one the window knows how to install the module on."),
             command: None,
         });
     };
     pkexec(&args).map_err(|e| {
         if e == "no-pkexec" {
             FixError {
-                message: "The password dialog (pkexec) is not installed, so the window cannot do this for you.".into(),
+                message: t!("The password dialog (pkexec) is not installed, so the window cannot do this for you."),
                 command: Some(fix.command_text()),
             }
         } else {
@@ -331,9 +331,9 @@ pub fn set_login(on: bool) -> Result<(), String> {
         }
     }
     Err(if on {
-        "could not enable the tray at login".into()
+        t!("could not enable the tray at login")
     } else {
-        "the tray is still enabled at login".into()
+        t!("the tray is still enabled at login")
     })
 }
 

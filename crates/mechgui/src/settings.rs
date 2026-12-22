@@ -55,6 +55,8 @@ pub struct Settings {
     pub chart_range_secs: u32,
     /// Where the window was last (only known, and only restorable, when it runs as an X11 program).
     pub window_pos: Option<(f32, f32)>,
+    /// `auto` (follow the system) or a language code from `i18n::LANGS`.
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -67,6 +69,7 @@ impl Default for Settings {
             always_on_top: false,
             chart_range_secs: 120,
             window_pos: None,
+            language: crate::i18n::AUTO.to_string(),
         }
     }
 }
@@ -138,6 +141,7 @@ mod tests {
             always_on_top: true,
             chart_range_secs: 600,
             window_pos: Some((120.0, 80.0)),
+            language: "zh-CN".into(),
         };
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p), s);

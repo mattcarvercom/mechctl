@@ -11,6 +11,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ### Added
 
+- Translations: English, 简体中文 and 繁體中文, with a Language setting (Automatic follows the system language, English when it is not one we have). The window, the tray menu, tooltips and messages are translated; a missing translation falls back to English. Window heights are measured per language (`scripts/measure-heights.py`). More languages to follow (see the README).
 - Warnings, errors and notices carry an icon (a triangle for warnings, a cross in a circle for errors, an "i" for information) so they stand out from plain labels.
 - Charge limit through the kernel when it can: if the battery has the standard `charge_control_end_threshold` attribute (the mainline `uniwill-laptop` driver provides it on boards it binds to), mechctl writes the limit there and the firmware enforces it, with no BIOS check and no EC access. Otherwise the existing EC hold (BIOS N.1.10MRO18 only) is used, as before. Covered by unit tests on a fake sysfs; not yet tried on a laptop that has the attribute.
 - Power has a "?" explaining what Power saver, Balanced and Performance change; it also tells the CPU speed right now and the top speed the profile allows.

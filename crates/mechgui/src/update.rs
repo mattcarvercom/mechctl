@@ -46,10 +46,10 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 }
 
 pub fn parse_latest(json: &str) -> Result<Release, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("unexpected reply: {e}"))?;
-    let tag = v["tag_name"].as_str().ok_or("the reply has no tag_name")?;
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| t!("unexpected reply: {error}", error = e))?;
+    let tag = v["tag_name"].as_str().ok_or_else(|| t!("the reply has no tag_name"))?;
     if numbers(tag).is_none() {
-        return Err(format!("cannot read the version '{tag}'"));
+        return Err(t!("cannot read the version '{tag}'", tag = tag));
     }
     let url = v["html_url"]
         .as_str()
@@ -89,14 +89,14 @@ pub fn fetch_latest(repo: &str, agent_version: &str) -> Result<Release, String> 
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| match e {
-            ureq::Error::StatusCode(404) => "No release has been published yet.".to_string(),
-            ureq::Error::StatusCode(403) | ureq::Error::StatusCode(429) => "GitHub is rate limiting this address; try later.".to_string(),
-            other => format!("Could not reach GitHub: {other}"),
+            ureq::Error::StatusCode(404) => t!("No release has been published yet."),
+            ureq::Error::StatusCode(403) | ureq::Error::StatusCode(429) => t!("GitHub is rate limiting this address; try later."),
+            other => t!("Could not reach GitHub: {error}", error = other),
         })?;
     let body = resp
         .body_mut()
         .read_to_string()
-        .map_err(|e| format!("Could not read GitHub's reply: {e}"))?;
+        .map_err(|e| t!("Could not read GitHub's reply: {error}", error = e))?;
     parse_latest(&body)
 }
 

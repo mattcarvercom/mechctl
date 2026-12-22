@@ -1,0 +1,53 @@
+{
+  "en": {
+    "about": 546,
+    "about_warn": 571,
+    "failed_log": 439,
+    "main_mismatch": 856,
+    "main_ready": 718,
+    "mini": 214,
+    "mini_warn": 251,
+    "needs_module": 337,
+    "not_installed": 284,
+    "settings_login": 484,
+    "starting": 250,
+    "stopped": 268,
+    "untested_main": 44,
+    "untested_setup": 128,
+    "update_card": 122
+  },
+  "zh-CN": {
+    "about": 546,
+    "about_warn": 571,
+    "failed_log": 439,
+    "main_mismatch": 856,
+    "main_ready": 718,
+    "mini": 214,
+    "mini_warn": 236,
+    "needs_module": 337,
+    "not_installed": 268,
+    "settings_login": 484,
+    "starting": 250,
+    "stopped": 250,
+    "untested_main": 27,
+    "untested_setup": 112,
+    "update_card": 122
+  },
+  "zh-TW": {
+    "about": 546,
+    "about_warn": 571,
+    "failed_log": 439,
+    "main_mismatch": 856,
+    "main_ready": 718,
+    "mini": 214,
+    "mini_warn": 236,
+    "needs_module": 337,
+    "not_installed": 268,
+    "settings_login": 484,
+    "starting": 250,
+    "stopped": 250,
+    "untested_main": 27,
+    "untested_setup": 112,
+    "update_card": 122
+  }
+}

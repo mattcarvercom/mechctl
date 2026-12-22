@@ -99,6 +99,31 @@ extension. Does not need TCC, `tuxedo_io` or any TUXEDO software.
 would need a different EC backend and service, and none exists. An AppImage is not offered either: the daemon is a root systemd service plus a kernel
 module, which an AppImage cannot install.
 
+## Languages
+
+The window and the tray menu are translated: English, 简体中文 and 繁體中文 so far. Pick one in Settings → Language, or leave it on
+Automatic, which follows the system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, then `/etc/locale.conf`) and uses English
+when the system language is not one of ours. A text with no translation is shown in English, so nothing is ever blank. The translations
+are machine-made; if one reads wrong, English is the reference. The command line (`mechctl`) is English only.
+
+The languages to add are the ones Synology's DSM supports, which is the set the author's other packages target: Czech, Danish, French,
+German, Hungarian, Italian, Japanese, Korean, Dutch, Norwegian, Polish, Portuguese (Brazil and Portugal), Russian, Spanish, Swedish and
+Turkish.
+
+Text in the Chinese languages needs a CJK font on the system (Noto Sans CJK or similar), which every Chinese desktop has.
+
+To add or fix a translation: texts are written in English in the code as `t!("...")`; each language is a JSON file in
+`crates/mechgui/locales/` mapping the English text to its translation (keep the `{names}` in braces). Then:
+
+```
+scripts/i18n.py extract         # refresh locales/template.json: every text there is to translate
+scripts/i18n.py check           # per language: translated, missing, unknown, mismatched placeholders
+scripts/measure-heights.py LANG # window heights for that language (needs Pillow, a display, and a built mechgui)
+```
+
+A new language also goes in the list in `crates/mechgui/src/i18n.rs` and its `GenericName[xx]`/`Comment[xx]` lines in
+`packaging/mechgui.desktop`.
+
 ## Application icon
 
 The window and launcher icon is a fan on the accent-coloured tile, drawn in code (`crates/mechgui/src/icon.rs`) so the PNGs and the SVG come from the same geometry:
