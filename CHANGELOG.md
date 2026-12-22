@@ -18,6 +18,13 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - A warning when this laptop's board is not the tested one.
 - Developer flags `--demo-setup STATE` and `--demo-board NAME` render those screens for screenshots without touching the system.
 
+### Changed
+- Each screen opens at the height its content needs (the setup screens, About and the main window no longer share one tall window) and resizes when
+  the content changes; the minimum height is lower.
+- Tray: a click (Activate) and a middle click now show or hide the window. GNOME's AppIndicator extension never delivers a single left click as
+  Activate (it opens the menu after the double-click interval, ~0.4 s), so there a double click or middle click toggles; KDE toggles on a single click.
+  The menu entry is now "Show window".
+
 ### Fixed
 - The board check compared the DMI board name with `X4HP4NAL`; the firmware reports `WUJIE Series-X4HP4NAL`. The `.deb`/`.rpm` post-install script would
   have declined to enable the service on the tested laptop. (Present in the 0.1.1 tag; no package from it was published.)

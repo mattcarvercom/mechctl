@@ -115,6 +115,8 @@ fn bar_style(color: Color) -> impl Fn(&Theme) -> progress_bar::Style {
 #[derive(Debug, Clone)]
 enum Event {
     Open,
+    /// Tray click: show the window, or hide it if it is showing.
+    Toggle,
     Quit,
     About,
     /// A tray action finished (Ok) or failed (Err).
@@ -246,7 +248,12 @@ impl ksni::Tray for MechTray {
         }
     }
     fn activate(&mut self, _x: i32, _y: i32) {
-        send(Event::Open);
+        send(Event::Toggle);
+    }
+    /// Middle click. GNOME's AppIndicator extension never calls `Activate` on a single left click (it opens the menu),
+    /// so this is the one-click way to show or hide the window there.
+    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+        send(Event::Toggle);
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
@@ -357,7 +364,7 @@ impl ksni::Tray for MechTray {
         v.push(MenuItem::Separator);
         v.push(
             StandardItem {
-                label: "Open mechgui".into(),
+                label: "Show window".into(),
                 activate: Box::new(|_| send(Event::Open)),
                 ..Default::default()
             }
@@ -413,6 +420,8 @@ struct App {
     login: Option<bool>,
     /// `--demo-setup`: pin the setup state for screenshots, probing nothing.
     demo: Option<Setup>,
+    /// The window height last asked for.
+    height: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -442,7 +451,35 @@ enum Message {
     TakeShot,
 }
 
-fn window_settings() -> window::Settings {
+const WINDOW_W: f32 = 560.0;
+
+/// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
+/// Measured from captures of each screen (content bottom, logical px) plus 16 px of padding; the content still
+/// scrolls if a message ever makes it taller.
+fn height_for(setup: &Setup, about: bool, login: bool, untested: bool) -> f32 {
+    const PAD: f32 = 16.0;
+    let h = if about {
+        // About, with the Startup card when the tray has a unit to toggle
+        564.0 + if login { 121.0 } else { 0.0 }
+    } else {
+        match setup {
+            Setup::Ready => 876.0 + if untested { 43.0 } else { 0.0 },
+            Setup::Mismatch(_) => 1014.0 + if untested { 43.0 } else { 0.0 },
+            Setup::NotInstalled => 382.0,
+            other => {
+                let base = match other {
+                    Setup::Starting => 348.0,
+                    Setup::NeedsModule => 419.0,
+                    _ => 366.0, // stopped, failed
+                };
+                base + if untested { 128.0 } else { 0.0 }
+            }
+        }
+    };
+    (h + PAD).max(320.0)
+}
+
+fn window_settings(height: f32) -> window::Settings {
     let icon = window::icon::from_rgba(icon::render_app(64), 64, 64).ok();
     window::Settings {
         icon,
@@ -452,8 +489,8 @@ fn window_settings() -> window::Settings {
             application_id: APP_ID.to_string(),
             ..Default::default()
         },
-        size: iced::Size::new(560.0, 905.0),
-        min_size: Some(iced::Size::new(480.0, 905.0)),
+        size: iced::Size::new(WINDOW_W, height),
+        min_size: Some(iced::Size::new(480.0, 300.0)),
         ..Default::default()
     }
 }
@@ -486,18 +523,23 @@ fn boot() -> (App, Task<Message>) {
         fixing: false,
         login: None,
         demo: arg_value("--demo-setup").and_then(|n| demo_setup(&n)),
+        height: 0.0,
     };
     if arg_value("--demo-board").is_some() {
         app.untested = arg_value("--demo-board");
     }
     if let Some(d) = &app.demo {
         app.setup = d.clone();
+    } else if app.status.version.as_deref() != Some(VERSION) {
+        // find out now, so the window opens at the right size instead of jumping once the probe returns
+        app.setup = health::probe(app.status.version.clone(), VERSION);
     }
+    app.height = app.wanted_height();
     app.record();
     let task = if tray_only {
         Task::none()
     } else {
-        let (id, t) = window::open(window_settings());
+        let (id, t) = window::open(window_settings(app.wanted_height()));
         app.window = Some(id);
         let open = t.map(|_| Message::Opened);
         if arg_value("--screenshot").is_some() {
@@ -551,7 +593,24 @@ impl App {
         blocking(|| Box::new(status_any(Path::new(SOCKET_PATH)))).map(Message::Got)
     }
 
+    /// Height this screen needs (see `height_for`).
+    fn wanted_height(&self) -> f32 {
+        height_for(&self.setup, self.about, self.login.is_some(), self.untested.is_some())
+    }
+
     fn update(&mut self, m: Message) -> Task<Message> {
+        let task = self.handle(m);
+        let want = self.wanted_height();
+        match self.window {
+            Some(id) if (want - self.height).abs() > 0.5 => {
+                self.height = want;
+                Task::batch([task, window::resize(id, iced::Size::new(WINDOW_W, want))])
+            }
+            _ => task,
+        }
+    }
+
+    fn handle(&mut self, m: Message) -> Task<Message> {
         match m {
             Message::Tick => {
                 if self.busy {
@@ -616,7 +675,16 @@ impl App {
             Message::Tray(Event::Open) => match self.window {
                 Some(id) => window::gain_focus(id),
                 None => {
-                    let (id, t) = window::open(window_settings());
+                    let (id, t) = window::open(window_settings(self.wanted_height()));
+                    self.window = Some(id);
+                    t.map(|_| Message::Opened)
+                }
+            },
+            Message::Tray(Event::Toggle) => match self.window {
+                Some(id) => window::close(id),
+                None => {
+                    self.height = self.wanted_height();
+                    let (id, t) = window::open(window_settings(self.height));
                     self.window = Some(id);
                     t.map(|_| Message::Opened)
                 }
@@ -650,7 +718,7 @@ impl App {
                 match self.window {
                     Some(id) => window::gain_focus(id),
                     None => {
-                        let (id, t) = window::open(window_settings());
+                        let (id, t) = window::open(window_settings(self.wanted_height()));
                         self.window = Some(id);
                         t.map(|_| Message::Opened)
                     }
