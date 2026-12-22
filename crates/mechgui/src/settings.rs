@@ -53,6 +53,8 @@ pub struct Settings {
     pub keep_in_tray: bool,
     pub always_on_top: bool,
     pub chart_range_secs: u32,
+    /// Where the window was last (only known, and only restorable, when it runs as an X11 program).
+    pub window_pos: Option<(f32, f32)>,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             keep_in_tray: true,
             always_on_top: false,
             chart_range_secs: 120,
+            window_pos: None,
         }
     }
 }
@@ -134,6 +137,7 @@ mod tests {
             keep_in_tray: false,
             always_on_top: true,
             chart_range_secs: 600,
+            window_pos: Some((120.0, 80.0)),
         };
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p), s);

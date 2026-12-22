@@ -11,6 +11,8 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ### Added
 
+- Power has a "?" explaining what Power saver, Balanced and Performance change, and the Controls card shows the CPU speed now and the top speed the profile allows.
+- The window remembers where you put it when mechgui runs as an X11 program (Always on top on a Wayland desktop), across hiding to the tray, switching between the full, mini and Settings windows, and restarts. A plain Wayland window cannot be placed by a program; the desktop chooses.
 - The history chart also draws the iGPU and SSD temperatures; the Temperatures card (and the mini window) shows all three as color-matched values with small gauges.
 - Mini window: just the history chart and the heat bars in a small frameless window (`--mini` to start in it): drag it from anywhere that is not a button; it has pin (always on top), full window and close buttons.
 - Settings page: update-check frequency (never, daily, weekly, monthly) with "Check now", closing the window keeps the app in the tray or quits,
@@ -33,10 +35,10 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - Changing a window's size from code left it stretched on Wayland (the renderer kept the old size while the compositor squashed the picture): going
   to Settings or About, and opening Settings afterwards, drew everything distorted. A screen that needs a different size now opens in a new window of
   that size. The tray-at-login state and the service log are read before a window opens, so a page no longer changes size right after it appears.
-- "Always on top" now works on Wayland desktops too. Wayland does not let a program ask for it, so while it is on mechgui runs through XWayland (X11 compatibility) and returns to native Wayland when it is off. Where there is no XWayland the setting is shown as not available instead of doing nothing. The chart history is carried across that restart.
+- "Always on top" now works on Wayland desktops too. Wayland does not let a program ask for it, so while it is on mechgui runs through XWayland (X11 compatibility) and returns to native Wayland when it is off. Where there is no XWayland the setting is shown as not available instead of doing nothing. The chart history is carried across that restart. Turning it off takes effect at once, and mechgui goes back to normal at its next start.
 
 ### Changed
-- The mini-window button moved from the header to the bottom right of the History card, next to the chart it shows.
+- The mini-window button sits next to the History title. The fan cards are titled in the fans' chart colors, which replaces the legend under the chart.
 - Main window: the notes under the controls moved behind "?" icons next to Fans and Charge limit. The charge note now says that above the limit and plugged in the laptop runs from the charger and the battery is not drained (it only comes down when you unplug).
 - Settings: the long explanations moved behind small round "?" icons next to each label (hover to read), so the page shows just the controls.
 - The main window no longer shows the version at the bottom (it is on the About page). Escape goes back from About and Settings. The tray menu has Settings.

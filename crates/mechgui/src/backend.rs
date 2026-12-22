@@ -39,27 +39,22 @@ fn wants_x11(on_top: bool) -> bool {
     on_top && wayland_session() && set("DISPLAY").is_some()
 }
 
-/// True if turning the setting to `on_top` needs a restart of the program.
+/// True if turning the setting to `on_top` needs a restart of the program. Only turning it on does: turning it
+/// off keeps the X11 copy running (just no longer on top) until the next start, because a restart would put the
+/// window back at the compositor's choice of position.
 pub fn needs_restart(on_top: bool) -> bool {
-    wants_x11(on_top) != forced_x11()
+    wants_x11(on_top) && !forced_x11()
 }
 
-/// Replace this process with a copy that uses the backend `on_top` calls for. Only returns on failure.
-fn exec_for(on_top: bool, args: &[String]) -> std::io::Error {
+/// Replace this process with a copy that runs as an X11 program. Only returns on failure.
+fn exec_x11(args: &[String]) -> std::io::Error {
     let exe = std::env::current_exe().unwrap_or_else(|_| "mechgui".into());
     let mut c = Command::new(exe);
     c.args(args);
-    if wants_x11(on_top) {
-        if let Some(w) = set("WAYLAND_DISPLAY") {
-            c.env(SAVED_WAYLAND, w);
-        }
-        c.env(FORCED, "1").env_remove("WAYLAND_DISPLAY");
-    } else {
-        if let Some(w) = set(SAVED_WAYLAND) {
-            c.env("WAYLAND_DISPLAY", w);
-        }
-        c.env_remove(FORCED).env_remove(SAVED_WAYLAND);
+    if let Some(w) = set("WAYLAND_DISPLAY") {
+        c.env(SAVED_WAYLAND, w);
     }
+    c.env(FORCED, "1").env_remove("WAYLAND_DISPLAY");
     c.exec()
 }
 
@@ -67,7 +62,7 @@ fn exec_for(on_top: bool, args: &[String]) -> std::io::Error {
 pub fn apply_at_startup(on_top: bool) {
     if needs_restart(on_top) {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        eprintln!("mechgui: restarting for always-on-top: {}", exec_for(on_top, &args));
+        eprintln!("mechgui: restarting for always-on-top: {}", exec_x11(&args));
     }
 }
 
@@ -95,7 +90,7 @@ pub fn restart_for(on_top: bool, show_window: bool, extra: &[&str]) {
         }
     }
     args.extend(extra.iter().map(|s| s.to_string()));
-    eprintln!("mechgui: restarting for always-on-top: {}", exec_for(on_top, &args));
+    eprintln!("mechgui: restarting for always-on-top: {}", exec_x11(&args));
 }
 
 /// A helper program (browser, polkit, notifications) belongs to the real desktop, not to our X11 detour.
@@ -105,4 +100,10 @@ pub fn host_command(program: &str) -> Command {
         c.env("WAYLAND_DISPLAY", w).env_remove(SAVED_WAYLAND).env_remove(FORCED);
     }
     c
+}
+
+/// Whether the program can place its own window. Wayland gives it no say and no way to ask where the window
+/// is (GNOME centers new windows); as an X11 program it can do both.
+pub fn can_place_windows() -> bool {
+    forced_x11() || !wayland_session()
 }

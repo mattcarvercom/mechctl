@@ -437,6 +437,10 @@ struct Sample {
 struct App {
     status: Status,
     history: VecDeque<Sample>,
+    /// Fastest core now and the current top speed, in kHz.
+    cpu_khz: Option<(u32, u32)>,
+    /// Where the window is, when the program can know (X11 only).
+    pos: Option<Point>,
     window: Option<window::Id>,
     busy: bool,
     error: Option<String>,
@@ -510,6 +514,7 @@ enum Message {
     DismissUpdate,
     SetKeepInTray(bool),
     SetOnTop(bool),
+    Moved(Point),
     Copy(String),
     OpenLink(&'static str),
     OpenUrl(String),
@@ -521,6 +526,8 @@ enum Message {
 
 const WINDOW_W: f32 = 560.0;
 const MINI_W: f32 = 440.0;
+/// Explanation behind the "?" next to Power.
+const POWER_TIP: &str = "How hard the laptop may push. It changes two things: the CPU's preference between speed and saving power, and the power limits the firmware applies (through AMD's platform driver).\n\nPower saver: cooler and quieter, and the CPU is held to a lower top speed (measured here: about 3.8 GHz instead of 5.0).\nBalanced: the everyday default.\nPerformance: the CPU favors speed and the firmware allows more sustained power, so more heat and fan noise.\n\nThe actual wattage limits are inside the BIOS and cannot be read on this laptop, so only the CPU speed is shown.";
 const MINI_H: f32 = 250.0;
 
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
@@ -532,8 +539,8 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
         Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
-            Setup::Ready => 742.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 881.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Ready => 743.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 882.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::NotInstalled => 322.0,
             other => {
                 let base = match other {
@@ -549,7 +556,7 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
     (h + PAD).max(260.0)
 }
 
-fn window_settings(size: iced::Size, on_top: bool, frameless: bool) -> window::Settings {
+fn window_settings(size: iced::Size, on_top: bool, frameless: bool, pos: Option<Point>) -> window::Settings {
     let icon = window::icon::from_rgba(icon::render_app(64), 64, 64).ok();
     window::Settings {
         icon,
@@ -560,6 +567,7 @@ fn window_settings(size: iced::Size, on_top: bool, frameless: bool) -> window::S
             ..Default::default()
         },
         size,
+        position: pos.map_or(window::Position::Default, window::Position::Specific),
         min_size: Some(iced::Size::new(320.0, 200.0)),
         level: level_for(on_top),
         decorations: !frameless,
@@ -584,6 +592,22 @@ const TEMPS: [(&str, &str, &str, f32, Color); 3] = [
 
 fn temps_now(st: &Status) -> [Option<f32>; 3] {
     TEMPS.map(|(_, src, label, _, _)| st.temps.iter().find(|t| t.source == src && t.label == label).map(|t| t.celsius))
+}
+
+/// The fastest core's current clock and the top speed the kernel allows, in kHz (the Power profile moves the top).
+fn cpu_speed() -> Option<(u32, u32)> {
+    let base = Path::new("/sys/devices/system/cpu");
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).ok()?.trim().parse::<u32>().ok();
+    let mut cur = 0;
+    for e in std::fs::read_dir(base).ok()?.flatten() {
+        let n = e.file_name();
+        let n = n.to_string_lossy();
+        if n.starts_with("cpu") && n[3..].bytes().all(|b| b.is_ascii_digit()) && n.len() > 3 {
+            cur = cur.max(read(e.path().join("cpufreq/scaling_cur_freq")).unwrap_or(0));
+        }
+    }
+    let max = read(base.join("cpu0/cpufreq/scaling_max_freq"))?;
+    (cur > 0).then_some((cur, max))
 }
 
 /// Where the chart history waits across a restart of the program (per login, in memory-backed storage).
@@ -654,6 +678,14 @@ fn load_history() -> VecDeque<Sample> {
     h
 }
 
+/// The window position of the last run, if this run can use it.
+fn saved_position() -> Option<Point> {
+    if !backend::can_place_windows() {
+        return None;
+    }
+    Settings::load().window_pos.map(|(x, y)| Point::new(x, y))
+}
+
 fn boot() -> (App, Task<Message>) {
     let status = status_any(Path::new(SOCKET_PATH));
     let tray = MechTray { status: status.clone() }
@@ -664,6 +696,8 @@ fn boot() -> (App, Task<Message>) {
     let mut app = App {
         status,
         history: load_history(),
+        cpu_khz: None,
+        pos: saved_position(),
         window: None,
         busy: false,
         error: None,
@@ -714,7 +748,7 @@ fn boot() -> (App, Task<Message>) {
     let task = if tray_only {
         Task::none()
     } else {
-        let (id, t) = window::open(window_settings(app.size, app.settings.always_on_top, app.mini));
+        let (id, t) = window::open(window_settings(app.size, app.settings.always_on_top, app.mini, app.pos));
         app.window = Some(id);
         let open = t.map(Message::Opened);
         if arg_value("--screenshot").is_some() {
@@ -765,6 +799,7 @@ impl App {
             rpm: [rpm(0), rpm(1)],
             temp: temps_now(&self.status),
         };
+        self.cpu_khz = cpu_speed();
         self.history.push_back(s);
         // keep a little past the edge so the line leaves the chart cleanly
         while self
@@ -830,7 +865,7 @@ impl App {
                 // different size means a new window. `self.window` is replaced first, so closing the old one is not "the user
                 // closed the window".
                 let size = self.open_size();
-                let (id, open) = window::open(window_settings(size, self.settings.always_on_top, self.mini));
+                let (id, open) = window::open(window_settings(size, self.settings.always_on_top, self.mini, self.pos));
                 self.window = Some(id);
                 Task::batch([task, open.map(Message::Opened), window::close(old)])
             }
@@ -914,7 +949,7 @@ impl App {
             Message::Tray(Event::Open) => match self.window {
                 Some(id) => window::gain_focus(id),
                 None => {
-                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
+                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
                     self.window = Some(id);
                     t.map(Message::Opened)
                 }
@@ -926,12 +961,21 @@ impl App {
                     window::close(id)
                 }
                 None => {
-                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
+                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
                     self.window = Some(id);
                     t.map(Message::Opened)
                 }
             },
-            Message::Tray(Event::Quit) => iced::exit(),
+            Message::Moved(p) => {
+                if backend::can_place_windows() {
+                    self.pos = Some(p);
+                }
+                Task::none()
+            }
+            Message::Tray(Event::Quit) => {
+                self.remember_position();
+                iced::exit()
+            }
             Message::Tray(Event::Done(r)) => {
                 match &r {
                     Err(e) => {
@@ -1030,6 +1074,7 @@ impl App {
                     extra.extend(["--goto", "settings", "--goto-delay", "0.4"]);
                 }
                 if backend::needs_restart(b) {
+                    self.remember_position();
                     save_history(&self.history);
                 }
                 backend::restart_for(b, self.window.is_some(), &extra);
@@ -1055,7 +1100,7 @@ impl App {
                 match self.window {
                     Some(id) => window::gain_focus(id),
                     None => {
-                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
+                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
                         self.window = Some(id);
                         t.map(Message::Opened)
                     }
@@ -1067,7 +1112,7 @@ impl App {
                 match self.window {
                     Some(id) => window::gain_focus(id),
                     None => {
-                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
+                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
                         self.window = Some(id);
                         t.map(Message::Opened)
                     }
@@ -1088,6 +1133,7 @@ impl App {
             Message::Closed(id) => {
                 if self.window == Some(id) {
                     self.window = None;
+                    self.remember_position();
                     let hidden = std::mem::take(&mut self.hide_next);
                     // no tray to come back from (or the setting says so): closing the window ends the program
                     let quit = !self.settings.keep_in_tray || self.tray.is_none();
@@ -1097,6 +1143,14 @@ impl App {
                 }
                 Task::none()
             }
+        }
+    }
+
+    /// Keep where the window is for the next start (only known when running as an X11 program).
+    fn remember_position(&mut self) {
+        if let Some(p) = self.pos {
+            self.settings.window_pos = Some((p.x, p.y));
+            self.settings.save();
         }
     }
 
@@ -1139,6 +1193,10 @@ impl App {
         Subscription::batch([
             iced::time::every(every).map(|_| Message::Tick),
             window::close_events().map(Message::Closed),
+            window::events().filter_map(|(_, e)| match e {
+                window::Event::Moved(p) => Some(Message::Moved(p)),
+                _ => None,
+            }),
             iced::keyboard::listen().filter_map(|e| match e {
                 iced::keyboard::Event::KeyPressed {
                     key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
@@ -1219,15 +1277,28 @@ impl App {
 
         // controls: one card, three rows
         if healthy {
-            let mut controls: Column<Message> = column![
-                control_row_tip("Power", None, self.choices(&st.power_profiles, st.power_profile.as_deref(), true)),
-                control_row_tip(
-                    "Fans",
-                    Some("Auto is the firmware's own fan curve. Max runs both fans at 100%."),
-                    self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false)
-                ),
-            ]
+            let mut controls: Column<Message> = column![control_row_tip(
+                "Power",
+                Some(POWER_TIP),
+                self.choices(&st.power_profiles, st.power_profile.as_deref(), true)
+            )]
             .spacing(10);
+            if let Some((cur, max)) = self.cpu_khz {
+                controls = controls.push(
+                    text(format!(
+                        "CPU speed: {:.1} GHz now, up to {:.1} GHz",
+                        cur as f32 / 1e6,
+                        max as f32 / 1e6
+                    ))
+                    .size(12)
+                    .color(MUTED),
+                );
+            }
+            controls = controls.push(control_row_tip(
+                "Fans",
+                Some("Auto is the firmware's own fan curve. Max runs both fans at 100%."),
+                self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false),
+            ));
             if let Some(ch) = &st.charge {
                 let tip = charge_tip(ch, st.battery.as_ref().map(|b| b.percent));
                 controls = controls.push(control_row_tip("Charge limit", Some(&tip), self.charge_choices(ch)));
@@ -1238,14 +1309,14 @@ impl App {
         // fans
         if healthy {
             let mut fans = row![].spacing(12);
-            for f in &st.fans {
+            for (i, f) in st.fans.iter().enumerate() {
                 let duty = f.percent.unwrap_or(0) as f32;
                 let rpm = f.rpm.map(|r| r.to_string()).unwrap_or_else(|| "n/a".into());
                 let hot = if f.rpm.unwrap_or(0) > 0 { ACCENT } else { MUTED };
                 fans = fans.push(
                     container(
                         column![
-                            text(f.label.clone()).size(12).color(MUTED),
+                            text(format!("● {}", f.label)).size(13).color(fan_color(i)),
                             row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End),
                             progress_bar(0.0..=100.0, duty)
                                 .length(Length::Fill)
@@ -1273,28 +1344,30 @@ impl App {
             })
             .width(Length::Fill)
             .height(Length::Fixed(150.0));
-            c = c.push(card_with(
-                "History",
-                self.range_buttons(),
-                column![
-                    chart,
-                    row![
-                        legend(),
-                        container(icon_button_at(
-                            Glyph::Mini,
-                            "Mini window",
-                            Message::ToggleMini,
-                            false,
-                            iced::widget::tooltip::Position::Left
-                        ))
-                        .width(Length::Fill)
-                        .align_x(Alignment::End),
+            c = c.push(
+                container(
+                    column![
+                        row![
+                            text("History").font(SEMI).size(13).color(MUTED),
+                            icon_button_at(
+                                Glyph::Mini,
+                                "Mini window",
+                                Message::ToggleMini,
+                                false,
+                                iced::widget::tooltip::Position::Right
+                            ),
+                            container(self.range_buttons()).width(Length::Fill).align_x(Alignment::End),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        chart,
                     ]
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(4)
-                .into(),
-            ));
+                    .spacing(10),
+                )
+                .padding(12)
+                .width(Length::Fill)
+                .style(card_style),
+            );
         }
 
         // temperatures
@@ -1422,7 +1495,7 @@ impl App {
                 Some(if !backend::can_pin() {
                     "This desktop does not let a program stay above other windows, and the X11 compatibility layer (XWayland) that would allow it is not available."
                 } else if backend::forced_x11() {
-                    "Keeps the window above others. This desktop only allows that for X11 programs, so mechgui runs through its X11 compatibility layer (XWayland) while this is on, and restarts when you change it. The window can look a little larger."
+                    "Keeps the window above others. This desktop only allows that for X11 programs, so mechgui is running through its X11 compatibility layer (XWayland). Turning this off takes effect at once and mechgui goes back to normal the next time it starts. The window can look a little larger meanwhile."
                 } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
                     "Keeps the window above others. This desktop only allows that for X11 programs, so turning it on restarts mechgui through its X11 compatibility layer (XWayland). The window can look a little larger."
                 } else {
@@ -1531,24 +1604,6 @@ fn fix_button<'a>(label: &str, fix: Fix, fixing: bool) -> Element<'a, Message> {
     } else {
         small_button(label, Message::Fix(fix))
     }
-}
-
-fn card_with<'a>(title: &str, extra: Element<'a, Message>, body: Element<'a, Message>) -> Element<'a, Message> {
-    container(
-        column![
-            row![
-                text(title.to_string()).font(SEMI).size(13).color(MUTED),
-                container(extra).width(Length::Fill).align_x(Alignment::End),
-            ]
-            .align_y(Alignment::Center),
-            body
-        ]
-        .spacing(10),
-    )
-    .padding(12)
-    .width(Length::Fill)
-    .style(card_style)
-    .into()
 }
 
 fn error_row<'a>(e: &str, cmd: Option<&str>) -> Element<'a, Message> {
@@ -2148,13 +2203,9 @@ fn card<'a>(title: &str, body: Element<'a, Message>) -> Element<'a, Message> {
         .into()
 }
 
-fn legend<'a>() -> Element<'a, Message> {
-    row![
-        text("● Fan 1 RPM").size(12).color(ACCENT),
-        text("● Fan 2 RPM").size(12).color(ACCENT_HI),
-    ]
-    .spacing(16)
-    .into()
+/// Chart line and card-title color of fan `i`.
+fn fan_color(i: usize) -> Color {
+    if i == 0 { ACCENT } else { ACCENT_HI }
 }
 
 // ---- history chart ----------------------------------------------------------
