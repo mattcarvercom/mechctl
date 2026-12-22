@@ -526,8 +526,8 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
         Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
-            Setup::Ready => 820.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 959.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Ready => 769.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 908.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::NotInstalled => 322.0,
             other => {
                 let base = match other {
@@ -1125,34 +1125,18 @@ impl App {
 
         // controls: one card, three rows
         if healthy {
-            let fan_note = "Auto is the firmware's own curve. Max runs both fans at 100%.";
             let mut controls: Column<Message> = column![
-                control_row("Power", self.choices(&st.power_profiles, st.power_profile.as_deref(), true)),
-                control_row("Fans", self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false)),
+                control_row_tip("Power", None, self.choices(&st.power_profiles, st.power_profile.as_deref(), true)),
+                control_row_tip(
+                    "Fans",
+                    Some("Auto is the firmware's own fan curve. Max runs both fans at 100%."),
+                    self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false)
+                ),
             ]
             .spacing(10);
-            let mut notes = vec![fan_note.to_string()];
             if let Some(ch) = &st.charge {
-                controls = controls.push(control_row("Charge limit", self.charge_choices(ch)));
-                if !ch.supported {
-                    notes.push(ch.note.clone().unwrap_or_else(|| "Charge limit unavailable.".into()));
-                } else if ch.enabled {
-                    let hold = if ch.holding {
-                        format!(
-                            "Holding the battery at {}% while plugged in.",
-                            st.battery.as_ref().map(|b| b.percent).unwrap_or(ch.limit)
-                        )
-                    } else {
-                        format!("Charging stops near {}% while plugged in.", ch.limit)
-                    };
-                    notes.push(hold);
-                    if let Some(n) = &ch.note {
-                        notes.push(n.clone());
-                    }
-                }
-            }
-            for n in notes {
-                controls = controls.push(text(n).size(12).color(MUTED));
+                let tip = charge_tip(ch, st.battery.as_ref().map(|b| b.percent));
+                controls = controls.push(control_row_tip("Charge limit", Some(&tip), self.charge_choices(ch)));
             }
             c = c.push(card("Controls", controls.into()));
         }
@@ -1937,6 +1921,32 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
         .into()
 }
 
+/// What the charge limit does right now, for the "?" next to it.
+fn charge_tip(ch: &mech_core::ChargeStatus, battery: Option<u8>) -> String {
+    if !ch.supported {
+        return ch
+            .note
+            .clone()
+            .unwrap_or_else(|| "The charge limit is unavailable on this laptop.".into());
+    }
+    if !ch.enabled {
+        return "No limit: the battery charges all the way to 100% when plugged in.".into();
+    }
+    let l = ch.limit;
+    let mut t = format!(
+        "Stops charging near {l}% while plugged in. If the battery is already above {l}%, it is not drained to get there: \
+         plugged in, the laptop runs from the charger and the battery stays where it is. It only comes down toward {l}% when you unplug and use it."
+    );
+    if ch.holding {
+        t.push_str(&format!(" Holding at {}% now.", battery.unwrap_or(l)));
+    }
+    if let Some(n) = &ch.note {
+        t.push(' ');
+        t.push_str(n);
+    }
+    t
+}
+
 /// A small round "?" that explains itself on hover, so explanations do not crowd the page.
 fn info_icon<'a>(tip: &str) -> Element<'a, Message> {
     let dot = container(
@@ -1998,13 +2008,6 @@ fn card_info<'a>(title: &str, tip: &str, body: Element<'a, Message>) -> Element<
     .width(Length::Fill)
     .style(card_style)
     .into()
-}
-
-fn control_row<'a>(label: &str, body: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label.to_string()).size(13).color(MUTED).width(Length::Fixed(92.0)), body]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .into()
 }
 
 fn inner_style(_: &Theme) -> container::Style {
@@ -2325,5 +2328,27 @@ mod tests {
     #[test]
     fn history_is_kept_for_the_longest_range() {
         assert_eq!(HISTORY_SECS, *CHART_RANGES.iter().max().unwrap() as f32);
+    }
+
+    #[test]
+    fn the_charge_note_says_the_laptop_runs_from_the_charger() {
+        let ch = |enabled, holding| mech_core::ChargeStatus {
+            enabled,
+            limit: 80,
+            supported: true,
+            holding,
+            note: None,
+        };
+        let on = charge_tip(&ch(true, true), Some(100));
+        assert!(on.contains("runs from the charger"), "{on}");
+        assert!(on.contains("not drained"), "{on}");
+        assert!(on.contains("Holding at 100%"), "{on}");
+        assert!(charge_tip(&ch(false, false), Some(100)).contains("100%"));
+        let off = mech_core::ChargeStatus {
+            supported: false,
+            note: Some("not on this BIOS".into()),
+            ..ch(true, false)
+        };
+        assert_eq!(charge_tip(&off, None), "not on this BIOS");
     }
 }
