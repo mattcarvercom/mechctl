@@ -10,6 +10,15 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 ## [Unreleased]
 
 ### Added
+- Mini window: just the history chart and the heat bars in a small window (`--mini` to start in it); its pin button sets always-on-top.
+- Settings page: update-check frequency (never, daily, weekly, monthly) with "Check now", closing the window keeps the app in the tray or quits,
+  always on top, tray at login. Stored per user in `~/.config/mechgui/settings.json`.
+- Update check against GitHub's public "latest release" page (`mattcarvercom/mechctl`); shows an "Update available" card with a link to the release.
+  Nothing is downloaded or installed by the window.
+- History chart range of 2, 5, 10 or 15 minutes (kept for 15 either way), with time ticks that follow the range.
+- Round icon buttons (mini window, settings, About) with tooltips replace the footer link; the header's long name is bold.
+- Buttons instead of commands: install the `acpi_call` module (Arch and Debian families), restart the service from the About page, turn the tray's
+  system-wide start at login off, and "Copy" buttons wherever a command or log is shown instead.
 - First-run and health screen in the window: when the background service is not installed, not running, failed, or missing its `acpi_call`
   kernel module, the window says so in plain words (with the install hint for the distribution) and offers a button that turns it on or restarts it
   through the desktop's password dialog (`pkexec`). A daemon of a different version gets an "Update almost finished" card with a restart button.

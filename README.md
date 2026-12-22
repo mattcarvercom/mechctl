@@ -22,7 +22,7 @@ depending on where it was bought. Which exact retail name goes with this unit's 
 logic is only enabled on the BIOS above (see Safety).
 
 <p align="center">
-  <img src="docs/img/window.png" alt="MechRevo Control window: power, fan and charge-limit controls, live RPM for both fans, a two-minute history and temperatures" width="420">
+  <img src="docs/img/window.png" alt="MechRevo Control window: power, fan and charge-limit controls, live RPM for both fans, a history chart and temperatures" width="420">
 </p>
 
 If the background service is missing, stopped, failed, a different version, or lacks its kernel module, the window says which in plain words and offers a
@@ -30,6 +30,16 @@ button to fix it (through the desktop's password dialog), instead of showing emp
 
 <p align="center">
   <img src="docs/img/setup.png" alt="The window when the background service is not running: an explanation and a Turn it on button" width="360">
+</p>
+
+Three round buttons next to the battery status open the **mini window**, the **settings** and **About**. The mini window is just the history chart and the
+heat bars in a small window, for keeping an eye on temperatures while you work; its pin button asks the desktop to keep it on top. The chart can show the last 2, 5,
+10 or 15 minutes. Settings has: how often to look for a new release on GitHub (never, daily, weekly or monthly; it only asks GitHub's public release page, and
+there is a "Check now" button), whether closing the window keeps the app in the tray or quits it, always on top, and whether the tray starts at login.
+
+<p align="center">
+  <img src="docs/img/mini.png" alt="The mini window: history chart and temperature bars" width="300">
+  <img src="docs/img/settings.png" alt="The settings page: update checks, closing behaviour, always on top, tray at login" width="300">
 </p>
 
 The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M = Max; S, B, P and C are reserved for future profiles), and the
@@ -50,7 +60,7 @@ The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M 
 - **Power profile**: Power saver / Balanced / Performance, through power-profiles-daemon (so GNOME's quick settings stay in sync).
 - **Fan profile**: **Auto** (the firmware's own curve) or **Max** (both fans at 100 %, held by the EC). There is deliberately nothing in between, see below.
 - **Charge limit**: Off / 60 / 70 / 80 / 90 %. Holds the battery near the limit while on AC. On by default at 80 %.
-- **Real RPM** for both fans, read from the EC's tachometer registers, plus CPU / iGPU / SSD temperature, battery, and a two-minute history.
+- **Real RPM** for both fans, read from the EC's tachometer registers, plus CPU / iGPU / SSD temperature, battery, and a history chart (2 to 15 minutes, your choice).
 - **Tray icon**: a rounded tile. The **letter is the fan profile** (A = Auto, M = Max; S/B/P/C are reserved for future profiles). The **power profile** is the
   tile colour (green / indigo / orange) **and** a one-to-three pip meter along the bottom, so it still reads without colour. Tooltip and menu
   show the full state and live RPM.

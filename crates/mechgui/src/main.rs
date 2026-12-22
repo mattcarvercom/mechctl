@@ -2,6 +2,8 @@
 
 mod health;
 mod icon;
+mod settings;
+mod update;
 
 use health::{Fix, Setup};
 use iced::futures::channel::{mpsc, oneshot};
@@ -11,6 +13,7 @@ use iced::{Alignment, Border, Color, Element, Font, Length, Rectangle, Renderer,
 use iced::{Pixels, Point, window};
 use ksni::blocking::{Handle, TrayMethods};
 use mech_core::{Request, SOCKET_PATH, Status, set_profile, status_any};
+use settings::{CHART_RANGES, Settings, UpdateCheck};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -393,7 +396,7 @@ impl ksni::Tray for MechTray {
 // ---- app -------------------------------------------------------------------
 
 /// How much history the chart keeps and shows.
-const HISTORY_SECS: f32 = 120.0;
+const HISTORY_SECS: f32 = 900.0;
 
 #[derive(Clone, Copy)]
 struct Sample {
@@ -409,7 +412,17 @@ struct App {
     busy: bool,
     error: Option<String>,
     tray: Option<Handle<MechTray>>,
-    about: bool,
+    page: Page,
+    /// The small always-on-top style window: just the chart and the heat bars.
+    mini: bool,
+    settings: Settings,
+    update: update::State,
+    /// A command to offer for copying next to `error`, when the window could not run it itself.
+    error_cmd: Option<String>,
+    /// The service's last log lines, shown while it is in the failed state.
+    journal: Option<String>,
+    /// The tray hid the window: closing it must not quit the app.
+    hide_next: bool,
     /// Why the daemon is not answering (or `Ready`). Only probed while it is not healthy.
     setup: Setup,
     /// This laptop's board name when it is not the tested one.
@@ -420,8 +433,15 @@ struct App {
     login: Option<bool>,
     /// `--demo-setup`: pin the setup state for screenshots, probing nothing.
     demo: Option<Setup>,
-    /// The window height last asked for.
-    height: f32,
+    /// The window size last asked for.
+    size: iced::Size,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Main,
+    About,
+    Settings,
 }
 
 #[derive(Debug, Clone)]
@@ -438,13 +458,26 @@ enum Message {
     Probed(Box<Setup>),
     /// The setup card's button.
     Fix(Fix),
-    Fixed(Result<(), String>),
+    Fixed(Result<(), health::FixError>),
     Recheck,
     LoginState(Option<bool>),
     SetLogin(bool),
     LoginSet(Result<(), String>),
-    ShowAbout(bool),
+    ShowPage(Page),
+    ToggleMini,
+    SetRange(u32),
+    SetUpdateCheck(UpdateCheck),
+    /// Hourly: check for a release if the chosen interval has passed.
+    UpdateTick,
+    CheckUpdate,
+    UpdateChecked(Result<update::Release, String>),
+    DismissUpdate,
+    SetKeepInTray(bool),
+    SetOnTop(bool),
+    Copy(String),
+    Journal(Option<String>),
     OpenLink(&'static str),
+    OpenUrl(String),
     Closed(window::Id),
     /// `--screenshot`: capture the window's own pixels and exit.
     Shot(window::Screenshot),
@@ -452,34 +485,36 @@ enum Message {
 }
 
 const WINDOW_W: f32 = 560.0;
+const MINI_W: f32 = 440.0;
+const MINI_H: f32 = 280.0;
 
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
 /// Measured from captures of each screen (content bottom, logical px) plus 24 px of slack; the content still
 /// scrolls if a message ever makes it taller.
-fn height_for(setup: &Setup, about: bool, login: bool, untested: bool) -> f32 {
+fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, login: bool, log: bool) -> f32 {
     const PAD: f32 = 24.0;
-    let h = if about {
-        // About, with the Startup card when the tray has a unit to toggle
-        564.0 + if login { 121.0 } else { 0.0 }
-    } else {
-        match setup {
-            Setup::Ready => 835.0 + if untested { 43.0 } else { 0.0 },
-            Setup::Mismatch(_) => 973.0 + if untested { 43.0 } else { 0.0 },
-            Setup::NotInstalled => 341.0,
+    let h = match page {
+        Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
+        Page::Settings => 567.0 + if login { 44.0 } else { 0.0 },
+        Page::Main => match setup {
+            Setup::Ready => 845.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 984.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::NotInstalled => 347.0,
             other => {
                 let base = match other {
-                    Setup::Starting => 307.0,
-                    Setup::NeedsModule => 378.0,
-                    _ => 324.0, // stopped, failed
+                    Setup::Starting => 313.0,
+                    Setup::NeedsModule => 399.0,
+                    Setup::Failed { .. } if log => 501.0,
+                    _ => 329.0, // stopped, failed without a log
                 };
                 base + if untested { 129.0 } else { 0.0 }
             }
-        }
+        },
     };
-    (h + PAD).max(320.0)
+    (h + PAD).max(260.0)
 }
 
-fn window_settings(height: f32) -> window::Settings {
+fn window_settings(size: iced::Size, on_top: bool) -> window::Settings {
     let icon = window::icon::from_rgba(icon::render_app(64), 64, 64).ok();
     window::Settings {
         icon,
@@ -489,9 +524,18 @@ fn window_settings(height: f32) -> window::Settings {
             application_id: APP_ID.to_string(),
             ..Default::default()
         },
-        size: iced::Size::new(WINDOW_W, height),
-        min_size: Some(iced::Size::new(480.0, 300.0)),
+        size,
+        min_size: Some(iced::Size::new(320.0, 200.0)),
+        level: level_for(on_top),
         ..Default::default()
+    }
+}
+
+fn level_for(on_top: bool) -> window::Level {
+    if on_top {
+        window::Level::AlwaysOnTop
+    } else {
+        window::Level::Normal
     }
 }
 
@@ -516,30 +560,49 @@ fn boot() -> (App, Task<Message>) {
         busy: false,
         error: None,
         tray,
-        about: arg_value("--page").as_deref() == Some("about"),
+        page: match arg_value("--page").as_deref() {
+            Some("about") => Page::About,
+            Some("settings") => Page::Settings,
+            _ => Page::Main,
+        },
+        mini: std::env::args().any(|a| a == "--mini"),
+        settings: Settings::load(),
+        update: match arg_value("--demo-update") {
+            Some(v) => update::State::Available(update::Release {
+                url: format!("https://github.com/{}/releases/tag/v{v}", update::REPO),
+                version: v,
+            }),
+            None => update::State::Unknown,
+        },
+        error_cmd: None,
+        journal: None,
+        hide_next: false,
         setup: Setup::Ready,
         untested: health::untested_board(health::board_name().as_deref()),
         probing: false,
         fixing: false,
         login: None,
         demo: arg_value("--demo-setup").and_then(|n| demo_setup(&n)),
-        height: 0.0,
+        size: iced::Size::new(0.0, 0.0),
     };
     if arg_value("--demo-board").is_some() {
         app.untested = arg_value("--demo-board");
     }
     if let Some(d) = &app.demo {
         app.setup = d.clone();
+        if matches!(d, Setup::Failed { .. }) {
+            app.journal = health::journal_tail();
+        }
     } else if app.status.version.as_deref() != Some(VERSION) {
         // find out now, so the window opens at the right size instead of jumping once the probe returns
         app.setup = health::probe(app.status.version.clone(), VERSION);
     }
-    app.height = app.wanted_height();
+    app.size = app.wanted_size();
     app.record();
     let task = if tray_only {
         Task::none()
     } else {
-        let (id, t) = window::open(window_settings(app.wanted_height()));
+        let (id, t) = window::open(window_settings(app.size, app.settings.always_on_top));
         app.window = Some(id);
         let open = t.map(|_| Message::Opened);
         if arg_value("--screenshot").is_some() {
@@ -554,12 +617,18 @@ fn boot() -> (App, Task<Message>) {
         }
     };
     // sort out right away whether the daemon is healthy, instead of after the first tick
-    let login = if app.about {
+    let login = if app.page == Page::Settings {
         blocking(health::login_enabled).map(Message::LoginState)
     } else {
         Task::none()
     };
-    (app, Task::batch([task, App::fetch(), login]))
+    // the first scheduled update check; never from the screenshot switches
+    let first_check = if arg_value("--screenshot").is_some() {
+        Task::none()
+    } else {
+        Task::done(Message::UpdateTick)
+    };
+    (app, Task::batch([task, App::fetch(), login, first_check]))
 }
 
 impl App {
@@ -593,21 +662,55 @@ impl App {
         blocking(|| Box::new(status_any(Path::new(SOCKET_PATH)))).map(Message::Got)
     }
 
-    /// Height this screen needs (see `height_for`).
-    fn wanted_height(&self) -> f32 {
-        height_for(&self.setup, self.about, self.login.is_some(), self.untested.is_some())
+    /// Is there a newer release the user has not dismissed?
+    fn update_offer(&self) -> Option<&update::Release> {
+        match &self.update {
+            update::State::Available(r) if r.version != self.settings.dismissed_version => Some(r),
+            _ => None,
+        }
+    }
+
+    /// The window size this screen needs (see `height_for`).
+    fn wanted_size(&self) -> iced::Size {
+        if self.mini {
+            return iced::Size::new(MINI_W, MINI_H);
+        }
+        iced::Size::new(
+            WINDOW_W,
+            height_for(
+                self.page,
+                &self.setup,
+                self.untested.is_some(),
+                self.update_offer().is_some(),
+                self.login.is_some(),
+                self.journal.is_some(),
+            ),
+        )
+    }
+
+    /// Size to open a fresh window at (and remember, so the next resize check starts from it).
+    fn open_size(&mut self) -> iced::Size {
+        self.size = self.wanted_size();
+        self.size
     }
 
     fn update(&mut self, m: Message) -> Task<Message> {
         let task = self.handle(m);
-        let want = self.wanted_height();
+        let want = self.wanted_size();
         match self.window {
-            Some(id) if (want - self.height).abs() > 0.5 => {
-                self.height = want;
-                Task::batch([task, window::resize(id, iced::Size::new(WINDOW_W, want))])
+            Some(id) if (want.width - self.size.width).abs() > 0.5 || (want.height - self.size.height).abs() > 0.5 => {
+                self.size = want;
+                Task::batch([task, window::resize(id, want)])
             }
             _ => task,
         }
+    }
+
+    fn start_update_check(&mut self) -> Task<Message> {
+        self.update = update::State::Checking;
+        self.settings.last_update_check = update::now_secs();
+        self.settings.save();
+        blocking(|| update::fetch_latest(update::REPO, VERSION)).map(Message::UpdateChecked)
     }
 
     fn handle(&mut self, m: Message) -> Task<Message> {
@@ -631,6 +734,15 @@ impl App {
                 if self.demo.is_none() {
                     self.setup = *setup;
                 }
+                if matches!(self.setup, Setup::Failed { .. }) {
+                    blocking(health::journal_tail).map(Message::Journal)
+                } else {
+                    self.journal = None;
+                    Task::none()
+                }
+            }
+            Message::Journal(j) => {
+                self.journal = j;
                 Task::none()
             }
             Message::Fix(fix) => {
@@ -640,11 +752,14 @@ impl App {
             }
             Message::Fixed(r) => {
                 self.fixing = false;
+                self.error_cmd = None;
                 if let Err(e) = r {
-                    self.error = Some(e);
+                    self.error = Some(e.message);
+                    self.error_cmd = e.command;
                 }
                 Self::fetch()
             }
+            Message::Copy(text) => iced::clipboard::write(text),
             Message::Recheck => Self::fetch(),
             Message::LoginState(v) => {
                 self.login = v;
@@ -675,16 +790,19 @@ impl App {
             Message::Tray(Event::Open) => match self.window {
                 Some(id) => window::gain_focus(id),
                 None => {
-                    let (id, t) = window::open(window_settings(self.wanted_height()));
+                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top));
                     self.window = Some(id);
                     t.map(|_| Message::Opened)
                 }
             },
             Message::Tray(Event::Toggle) => match self.window {
-                Some(id) => window::close(id),
+                Some(id) => {
+                    // hiding to the tray is not quitting, whatever "closing the window" is set to do
+                    self.hide_next = true;
+                    window::close(id)
+                }
                 None => {
-                    self.height = self.wanted_height();
-                    let (id, t) = window::open(window_settings(self.height));
+                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top));
                     self.window = Some(id);
                     t.map(|_| Message::Opened)
                 }
@@ -701,24 +819,91 @@ impl App {
                 Self::fetch()
             }
             Message::Opened => Task::none(),
-            Message::ShowAbout(b) => {
-                self.about = b;
-                if b {
+            Message::ShowPage(page) => {
+                self.page = page;
+                self.mini = false;
+                if page == Page::Settings {
                     blocking(health::login_enabled).map(Message::LoginState)
                 } else {
                     Task::none()
                 }
+            }
+            Message::ToggleMini => {
+                self.mini = !self.mini;
+                self.page = Page::Main;
+                Task::none()
+            }
+            Message::SetRange(secs) => {
+                self.settings.chart_range_secs = secs;
+                self.settings.save();
+                Task::none()
+            }
+            Message::SetUpdateCheck(f) => {
+                self.settings.update_check = f;
+                self.settings.save();
+                Task::none()
+            }
+            Message::UpdateTick => {
+                let checking = matches!(self.update, update::State::Checking);
+                if !checking && update::due(self.settings.update_check, self.settings.last_update_check, update::now_secs()) {
+                    self.start_update_check()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::CheckUpdate => {
+                if matches!(self.update, update::State::Checking) {
+                    Task::none()
+                } else {
+                    self.start_update_check()
+                }
+            }
+            Message::UpdateChecked(r) => {
+                self.update = match r {
+                    Ok(rel) if update::is_newer(&rel.version, VERSION) => update::State::Available(rel),
+                    Ok(_) => update::State::UpToDate,
+                    Err(e) => update::State::Failed(e),
+                };
+                Task::none()
+            }
+            Message::DismissUpdate => {
+                if let update::State::Available(r) = &self.update {
+                    self.settings.dismissed_version = r.version.clone();
+                    self.settings.save();
+                }
+                Task::none()
+            }
+            Message::SetKeepInTray(b) => {
+                self.settings.keep_in_tray = b;
+                self.settings.save();
+                Task::none()
+            }
+            Message::SetOnTop(b) => {
+                self.settings.always_on_top = b;
+                self.settings.save();
+                match self.window {
+                    Some(id) => window::set_level(id, level_for(b)),
+                    None => Task::none(),
+                }
+            }
+            Message::OpenUrl(url) => {
+                // only ever a web page: this comes from a network reply
+                if url.starts_with("https://") {
+                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                }
+                Task::none()
             }
             Message::OpenLink(url) => {
                 let _ = std::process::Command::new("xdg-open").arg(url).spawn();
                 Task::none()
             }
             Message::Tray(Event::About) => {
-                self.about = true;
+                self.page = Page::About;
+                self.mini = false;
                 match self.window {
                     Some(id) => window::gain_focus(id),
                     None => {
-                        let (id, t) = window::open(window_settings(self.wanted_height()));
+                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top));
                         self.window = Some(id);
                         t.map(|_| Message::Opened)
                     }
@@ -739,6 +924,12 @@ impl App {
             Message::Closed(id) => {
                 if self.window == Some(id) {
                     self.window = None;
+                    let hidden = std::mem::take(&mut self.hide_next);
+                    // no tray to come back from (or the setting says so): closing the window ends the program
+                    let quit = !self.settings.keep_in_tray || self.tray.is_none();
+                    if quit && !hidden && arg_value("--screenshot").is_none() {
+                        return iced::exit();
+                    }
                 }
                 Task::none()
             }
@@ -784,8 +975,13 @@ impl App {
     }
 
     fn view(&self, _id: window::Id) -> Element<'_, Message> {
-        if self.about {
-            return about_view(self.status.version.as_deref(), self.login);
+        if self.mini {
+            return self.mini_view();
+        }
+        match self.page {
+            Page::About => return about_view(&self.setup, self.fixing),
+            Page::Settings => return self.settings_view(),
+            Page::Main => {}
         }
         let st = &self.status;
         let mut c: Column<Message> = column![].spacing(10).padding(16);
@@ -799,11 +995,15 @@ impl App {
         c = c.push(
             row![
                 // the window title already says MechRevo Control: spell it out once here, small
-                text(APP_EXPANDED).size(13).color(MUTED),
+                text(APP_EXPANDED).font(BOLD).size(13).color(MUTED),
                 container(text(batt).size(13).color(MUTED))
                     .width(Length::Fill)
                     .align_x(Alignment::End),
+                icon_button(Glyph::Mini, "Mini window", Message::ToggleMini, false),
+                icon_button(Glyph::Gear, "Settings", Message::ShowPage(Page::Settings), false),
+                icon_button(Glyph::Help, "About", Message::ShowPage(Page::About), false),
             ]
+            .spacing(8)
             .align_y(Alignment::Center),
         );
 
@@ -811,7 +1011,10 @@ impl App {
             c = c.push(text("Applying...").size(13).color(MUTED));
         }
         if let Some(e) = &self.error {
-            c = c.push(text(format!("Error: {e}")).size(13).color(WARM));
+            c = c.push(error_row(e, self.error_cmd.as_deref()));
+        }
+        if let Some(r) = self.update_offer() {
+            c = c.push(update_card(r));
         }
         for w in &st.warnings {
             c = c.push(text(format!("Warning: {w}")).size(13).color(Color::from_rgb(0.9, 0.64, 0.24)));
@@ -823,7 +1026,12 @@ impl App {
             c = c.push(mismatch_card(d, self.fixing));
         }
         if !healthy {
-            c = c.push(setup_card(&self.setup, self.untested.as_deref(), self.fixing));
+            c = c.push(setup_card(
+                &self.setup,
+                self.untested.as_deref(),
+                self.fixing,
+                self.journal.as_deref(),
+            ));
         } else if let Some(b) = &self.untested {
             c = c.push(
                 text(format!(
@@ -902,69 +1110,179 @@ impl App {
             let chart = canvas(Chart {
                 history: self.history.iter().copied().collect(),
                 now: Instant::now(),
+                range: self.settings.chart_range_secs as f32,
             })
             .width(Length::Fill)
             .height(Length::Fixed(150.0));
-            c = c.push(card("Last two minutes", column![chart, legend()].spacing(4).into()));
+            c = c.push(card_with(
+                "History",
+                self.range_buttons(),
+                column![chart, legend()].spacing(4).into(),
+            ));
         }
 
         // temperatures
-        let mut temps: Column<Message> = column![].spacing(6);
-        for t in st.temps.iter().filter(|t| {
-            matches!(
-                (t.source.as_str(), t.label.as_str()),
-                ("k10temp", "Tctl") | ("amdgpu", "edge") | ("nvme", "Composite")
-            )
-        }) {
-            let (name, max) = match t.source.as_str() {
-                "k10temp" => ("CPU", 100.0),
-                "amdgpu" => ("iGPU", 100.0),
-                _ => ("SSD", 85.0),
-            };
-            let color = if t.celsius > max - 12.0 { WARM } else { GOOD };
-            temps = temps.push(
-                row![
-                    text(name).size(13).width(Length::Fixed(60.0)),
-                    progress_bar(0.0..=max, t.celsius)
-                        .length(Length::Fill)
-                        .girth(6)
-                        .style(bar_style(color)),
-                    text(format!("{:.0} °C", t.celsius))
-                        .size(13)
-                        .width(Length::Fixed(60.0))
-                        .align_x(Alignment::End),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            );
-        }
-        c = c.push(card("Temperatures", temps.into()));
+        c = c.push(card("Temperatures", temp_rows(st).into()));
 
-        c = c.push(
-            row![
-                text(match daemon_mismatch(st.version.as_deref()) {
-                    None => format!("Version {VERSION}"),
-                    Some(m) => format!("Version {VERSION}  ({m})"),
-                })
-                .size(12)
-                .color(MUTED),
-                container(
-                    button(text("About").size(12))
-                        .padding([4, 10])
-                        .style(link_style)
-                        .on_press(Message::ShowAbout(true))
-                )
-                .width(Length::Fill)
-                .align_x(Alignment::End),
-            ]
-            .align_y(Alignment::Center),
-        );
+        c = c.push(text(format!("Version {VERSION}")).size(12).color(MUTED));
 
         container(scrollable(c))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(root_style)
             .into()
+    }
+
+    /// "2 min | 5 min | 10 min | 15 min": how much history the chart shows.
+    fn range_buttons<'a>(&self) -> Element<'a, Message> {
+        let cur = self.settings.chart_range_secs;
+        let mut r = row![].spacing(4);
+        for secs in CHART_RANGES {
+            r = r.push(
+                button(text(range_label(secs)).font(SEMI).size(12))
+                    .padding([3, 8])
+                    .style(seg_style(cur == secs))
+                    .on_press(Message::SetRange(secs)),
+            );
+        }
+        r.into()
+    }
+
+    /// The small window: the chart and the heat bars, nothing else, for keeping on top of other work.
+    fn mini_view(&self) -> Element<'_, Message> {
+        let healthy = matches!(self.setup, Setup::Ready | Setup::Mismatch(_));
+        let on_top = self.settings.always_on_top;
+        let top = row![
+            self.range_buttons(),
+            container(
+                row![
+                    icon_button(Glyph::Pin, "Keep on top", Message::SetOnTop(!on_top), on_top),
+                    icon_button(Glyph::Expand, "Full window", Message::ToggleMini, false),
+                ]
+                .spacing(8)
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::End),
+        ]
+        .align_y(Alignment::Center);
+        let chart = canvas(Chart {
+            history: self.history.iter().copied().collect(),
+            now: Instant::now(),
+            range: self.settings.chart_range_secs as f32,
+        })
+        .width(Length::Fill)
+        .height(Length::Fixed(120.0));
+        let mut c: Column<Message> = column![top, chart, legend_compact(), temp_rows(&self.status)]
+            .spacing(8)
+            .padding(10);
+        if !healthy {
+            c = c.push(
+                text("Fans: the background service is not running (open the full window to fix it).")
+                    .size(12)
+                    .color(AMBER),
+            );
+        }
+        container(c).width(Length::Fill).height(Length::Fill).style(root_style).into()
+    }
+
+    fn settings_view(&self) -> Element<'_, Message> {
+        let s = &self.settings;
+        let checking = matches!(self.update, update::State::Checking);
+        let now = update::now_secs();
+        let checked = if s.last_update_check == 0 {
+            String::new()
+        } else {
+            format!(" Checked {}.", ago(s.last_update_check, now))
+        };
+
+        let mut freq = row![].spacing(8);
+        for f in UpdateCheck::ALL {
+            freq = freq.push(seg_button(f.label(), s.update_check == f, Message::SetUpdateCheck(f)));
+        }
+        let status = match &self.update {
+            update::State::Unknown if s.last_update_check == 0 => "Not checked yet.".to_string(),
+            update::State::Unknown => format!("Last check {}.", ago(s.last_update_check, now)),
+            update::State::Checking => "Checking...".to_string(),
+            update::State::UpToDate => format!("You have the latest version.{checked}"),
+            update::State::Available(r) => format!("Version {} is available.{checked}", r.version),
+            update::State::Failed(e) => e.clone(),
+        };
+        let mut actions = row![if checking {
+            primary_button("Checking...", None)
+        } else {
+            plain_button("Check now", Message::CheckUpdate)
+        }]
+        .spacing(8);
+        if let update::State::Available(r) = &self.update {
+            actions = actions.push(primary_button("View release", Some(Message::OpenUrl(r.url.clone()))));
+        }
+        let updates = card(
+            "Updates",
+            column![
+                text("Look for a new release on GitHub:").size(13),
+                freq,
+                text(status).size(13).color(MUTED),
+                actions,
+                text("Only GitHub's public release page is asked; nothing about you or this laptop is sent. Installing an update is done through your package manager or by downloading the release.")
+                    .size(12)
+                    .color(MUTED),
+            ]
+            .spacing(10)
+            .into(),
+        );
+
+        let mut window = column![
+            control_row(
+                "Closing",
+                row![
+                    seg_button("Keep in tray", s.keep_in_tray, Message::SetKeepInTray(true)),
+                    seg_button("Quit", !s.keep_in_tray, Message::SetKeepInTray(false)),
+                ]
+                .spacing(8)
+                .into()
+            ),
+            text("Closing the window hides it and leaves the tray icon. The title bar's minimize button still minimizes normally: a program cannot redirect that to the tray.")
+                .size(12)
+                .color(MUTED),
+            control_row(
+                "Always on top",
+                row![
+                    seg_button("On", s.always_on_top, Message::SetOnTop(true)),
+                    seg_button("Off", !s.always_on_top, Message::SetOnTop(false)),
+                ]
+                .spacing(8)
+                .into()
+            ),
+        ]
+        .spacing(10);
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            window = window.push(
+                text("GNOME and some other Wayland desktops ignore this request from programs. If it has no effect, right-click the title bar and choose Always on Top.")
+                    .size(12)
+                    .color(MUTED),
+            );
+        }
+        if let Some(on) = self.login {
+            window = window.push(control_row(
+                "Tray at login",
+                row![
+                    seg_button("On", on, Message::SetLogin(true)),
+                    seg_button("Off", !on, Message::SetLogin(false)),
+                ]
+                .spacing(8)
+                .into(),
+            ));
+        }
+
+        let mut body: Column<Message> = column![text("Settings").font(BOLD).size(22)].spacing(12).padding(16);
+        if let Some(e) = &self.error {
+            body = body.push(error_row(e, self.error_cmd.as_deref()));
+        }
+        body = body
+            .push(updates)
+            .push(card("Window", window.into()))
+            .push(plain_button("Back", Message::ShowPage(Page::Main)));
+        container(body).width(Length::Fill).height(Length::Fill).style(root_style).into()
     }
 
     fn charge_choices<'a>(&self, ch: &mech_core::ChargeStatus) -> Element<'a, Message> {
@@ -1002,6 +1320,281 @@ impl App {
         }
         r.wrap().into()
     }
+}
+
+// ---- small widgets -----------------------------------------------------------
+
+fn small_button<'a>(label: &str, msg: Message) -> Element<'a, Message> {
+    button(text(label.to_string()).font(SEMI).size(12))
+        .padding([4, 10])
+        .style(seg_style(false))
+        .on_press(msg)
+        .into()
+}
+
+fn seg_button<'a>(label: &str, selected: bool, msg: Message) -> Element<'a, Message> {
+    button(text(label.to_string()).font(SEMI).size(14))
+        .padding([8, 16])
+        .style(seg_style(selected))
+        .on_press(msg)
+        .into()
+}
+
+/// A small button that runs a fix through the password dialog.
+fn fix_button<'a>(label: &str, fix: Fix, fixing: bool) -> Element<'a, Message> {
+    if fixing {
+        small_button("Waiting...", Message::Recheck)
+    } else {
+        small_button(label, Message::Fix(fix))
+    }
+}
+
+fn card_with<'a>(title: &str, extra: Element<'a, Message>, body: Element<'a, Message>) -> Element<'a, Message> {
+    container(
+        column![
+            row![
+                text(title.to_string()).font(SEMI).size(13).color(MUTED),
+                container(extra).width(Length::Fill).align_x(Alignment::End),
+            ]
+            .align_y(Alignment::Center),
+            body
+        ]
+        .spacing(10),
+    )
+    .padding(12)
+    .width(Length::Fill)
+    .style(card_style)
+    .into()
+}
+
+fn error_row<'a>(e: &str, cmd: Option<&str>) -> Element<'a, Message> {
+    let mut r = row![text(format!("Error: {e}")).size(13).color(WARM).width(Length::Fill)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    if let Some(c) = cmd {
+        r = r.push(small_button("Copy command", Message::Copy(c.to_string())));
+    }
+    r.into()
+}
+
+fn update_card<'a>(r: &update::Release) -> Element<'a, Message> {
+    card(
+        "Update available",
+        column![
+            text(format!("MechRevo Control {} is available (this is {VERSION}).", r.version)).size(13),
+            row![
+                primary_button("View release", Some(Message::OpenUrl(r.url.clone()))),
+                plain_button("Not now", Message::DismissUpdate),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10)
+        .into(),
+    )
+}
+
+/// "5 min ago" style text for a Unix time.
+fn ago(then: u64, now: u64) -> String {
+    let d = now.saturating_sub(then);
+    match d {
+        0..=89 => "just now".into(),
+        90..=3599 => format!("{} min ago", d / 60),
+        3600..=86_399 => format!("{} h ago", d / 3600),
+        _ => format!("{} days ago", d / 86_400),
+    }
+}
+
+fn range_label(secs: u32) -> String {
+    format!("{} min", secs / 60)
+}
+
+fn legend_compact<'a>() -> Element<'a, Message> {
+    row![
+        text("● Fan 1").size(12).color(ACCENT),
+        text("● Fan 2").size(12).color(ACCENT_HI),
+        text("● CPU °C").size(12).color(WARM)
+    ]
+    .spacing(14)
+    .into()
+}
+
+fn temp_rows<'a>(st: &Status) -> Column<'a, Message> {
+    let mut temps: Column<Message> = column![].spacing(6);
+    for t in st.temps.iter().filter(|t| {
+        matches!(
+            (t.source.as_str(), t.label.as_str()),
+            ("k10temp", "Tctl") | ("amdgpu", "edge") | ("nvme", "Composite")
+        )
+    }) {
+        let (name, max) = match t.source.as_str() {
+            "k10temp" => ("CPU", 100.0),
+            "amdgpu" => ("iGPU", 100.0),
+            _ => ("SSD", 85.0),
+        };
+        let color = if t.celsius > max - 12.0 { WARM } else { GOOD };
+        temps = temps.push(
+            row![
+                text(name).size(13).width(Length::Fixed(60.0)),
+                progress_bar(0.0..=max, t.celsius)
+                    .length(Length::Fill)
+                    .girth(6)
+                    .style(bar_style(color)),
+                text(format!("{:.0} °C", t.celsius))
+                    .size(13)
+                    .width(Length::Fixed(60.0))
+                    .align_x(Alignment::End),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    temps
+}
+
+// ---- round icon buttons ------------------------------------------------------
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Help,
+    Gear,
+    /// small window: the mini mode
+    Mini,
+    /// back to the full window
+    Expand,
+    Pin,
+}
+
+struct GlyphDraw {
+    kind: Glyph,
+    color: Color,
+}
+
+impl<Msg> canvas::Program<Msg> for GlyphDraw {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
+        use canvas::Path;
+        let mut f = canvas::Frame::new(renderer, bounds.size());
+        let c = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+        let r = bounds.width.min(bounds.height) / 2.0;
+        let line = canvas::Stroke::default().with_color(self.color).with_width(1.5);
+        let (x0, y0, x1, y1) = (c.x - r * 0.8, c.y - r * 0.6, c.x + r * 0.8, c.y + r * 0.6);
+        match self.kind {
+            Glyph::Help => f.fill_text(canvas::Text {
+                content: "?".into(),
+                position: Point::new(c.x, c.y + 0.5),
+                color: self.color,
+                size: Pixels(r * 1.9),
+                font: BOLD,
+                align_x: iced::widget::text::Alignment::Center,
+                align_y: iced::alignment::Vertical::Center,
+                ..Default::default()
+            }),
+            Glyph::Gear => {
+                let teeth = 8usize;
+                let step = std::f32::consts::TAU / teeth as f32;
+                let path = Path::new(|b| {
+                    for i in 0..teeth * 4 {
+                        let base = (i / 4) as f32 * step;
+                        // one tooth: valley, rise, top, fall
+                        let (ang, rad) = match i % 4 {
+                            0 => (base, 0.66),
+                            1 => (base + 0.16 * step, 0.98),
+                            2 => (base + 0.40 * step, 0.98),
+                            _ => (base + 0.56 * step, 0.66),
+                        };
+                        let p = Point::new(c.x + r * rad * ang.cos(), c.y + r * rad * ang.sin());
+                        if i == 0 {
+                            b.move_to(p);
+                        } else {
+                            b.line_to(p);
+                        }
+                    }
+                    b.close();
+                });
+                f.stroke(&path, line);
+                f.stroke(&Path::circle(c, r * 0.3), line);
+            }
+            Glyph::Mini => {
+                f.stroke(&Path::rectangle(Point::new(x0, y0), iced::Size::new(x1 - x0, y1 - y0)), line);
+                f.fill_rectangle(Point::new(c.x + r * 0.05, c.y), iced::Size::new(r * 0.6, r * 0.42), self.color);
+            }
+            Glyph::Expand => {
+                f.stroke(&Path::rectangle(Point::new(x0, y0), iced::Size::new(x1 - x0, y1 - y0)), line);
+                let i = r * 0.3;
+                f.stroke(
+                    &Path::rectangle(Point::new(x0 + i, y0 + i), iced::Size::new(x1 - x0 - 2.0 * i, y1 - y0 - 2.0 * i)),
+                    line,
+                );
+            }
+            Glyph::Pin => {
+                f.fill(&Path::circle(Point::new(c.x, c.y - r * 0.28), r * 0.4), self.color);
+                f.stroke(&Path::line(Point::new(c.x, c.y + r * 0.1), Point::new(c.x, c.y + r * 0.85)), line);
+            }
+        }
+        vec![f.into_geometry()]
+    }
+}
+
+fn round_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let (bg, edge) = match status {
+            button::Status::Hovered | button::Status::Pressed => (CARD_HI, ACCENT),
+            _ if active => (CARD_HI, ACCENT),
+            _ => (CARD, LINE),
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: TEXT,
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: 13.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+fn icon_button<'a>(kind: Glyph, tip: &'static str, msg: Message, active: bool) -> Element<'a, Message> {
+    let color = if active { ACCENT_HI } else { MUTED };
+    let b = button(
+        canvas(GlyphDraw { kind, color })
+            .width(Length::Fixed(16.0))
+            .height(Length::Fixed(16.0)),
+    )
+    .padding(5)
+    .style(round_style(active))
+    .on_press(msg);
+    iced::widget::tooltip(
+        b,
+        container(text(tip).size(12)).padding([3, 8]).style(card_style),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Seconds-ago positions of the vertical grid lines for a chart showing `range` seconds.
+fn time_ticks(range: f32) -> Vec<f32> {
+    let step = if range <= 120.0 {
+        30.0
+    } else if range <= 300.0 {
+        60.0
+    } else if range <= 600.0 {
+        120.0
+    } else {
+        180.0
+    };
+    let mut v = Vec::new();
+    let mut t = range;
+    while t > 0.5 {
+        v.push(t);
+        t -= step;
+    }
+    v.push(0.0);
+    v
 }
 
 fn link_style(_: &Theme, status: button::Status) -> button::Style {
@@ -1062,11 +1655,11 @@ fn plain_button<'a>(label: &str, msg: Message) -> Element<'a, Message> {
 }
 
 /// The window's answer to "the background service is not working": what is wrong, in plain words, and a button.
-fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool) -> Element<'a, Message> {
+fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool, journal: Option<&str>) -> Element<'a, Message> {
     let mut body: Column<Message> = column![].spacing(10);
     let wait = |label: &str, fix: Fix| {
         if fixing {
-            primary_button("Waiting for permission...", None)
+            primary_button("Waiting...", None)
         } else {
             primary_button(label, Some(Message::Fix(fix)))
         }
@@ -1082,11 +1675,20 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool) -> Elemen
         }
         Setup::NeedsModule => {
             title = "A kernel module is missing";
-            body = body
-                .push(text("The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel.").size(13))
-                .push(text(health::module_hint()).size(13).color(ACCENT_HI))
-                .push(text("Install it, then check again.").size(13).color(MUTED))
-                .push(plain_button("Check again", Message::Recheck));
+            body = body.push(text("The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel.").size(13));
+            if Fix::InstallModule.argv().is_some() {
+                body = body.push(wait("Install it", Fix::InstallModule)).push(
+                    text("This uses your package manager and can take a minute while the module builds.")
+                        .size(12)
+                        .color(MUTED),
+                );
+            } else {
+                let hint = health::module_hint();
+                body = body
+                    .push(text(hint.clone()).size(13).color(ACCENT_HI))
+                    .push(small_button("Copy", Message::Copy(hint)));
+            }
+            body = body.push(plain_button("Check again", Message::Recheck));
         }
         Setup::Stopped { enabled } => {
             title = "The background service is not running";
@@ -1101,9 +1703,23 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool) -> Elemen
         }
         Setup::Failed { result } => {
             title = "The background service stopped with an error";
-            body = body
-                .push(text(format!("Its last run ended with: {result}. Turning it on again usually fixes this. If it keeps failing, the reason is in: journalctl -u mechctl")).size(13))
-                .push(wait("Try again", Fix::TurnOn));
+            body = body.push(
+                text(format!(
+                    "Its last run ended with: {result}. Turning it on again usually fixes this."
+                ))
+                .size(13),
+            );
+            if let Some(j) = journal {
+                body = body
+                    .push(
+                        container(text(j.to_string()).size(11).color(MUTED))
+                            .padding(8)
+                            .width(Length::Fill)
+                            .style(inner_style),
+                    )
+                    .push(small_button("Copy log", Message::Copy(j.to_string())));
+            }
+            body = body.push(wait("Try again", Fix::TurnOn));
         }
         Setup::Starting => {
             title = "The background service is starting";
@@ -1117,12 +1733,14 @@ fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool) -> Elemen
     if let Some(b) = untested.filter(|_| !matches!(setup, Setup::NotInstalled)) {
         out = out.push(card(
             "This model has not been tested",
-            column![text(format!(
-                "MechRevo Control was built and tested on the Wujie 14XA (board {}). This laptop reports board \"{b}\". The service writes to the embedded controller, whose layout differs between models, so turn it on only if you accept that.",
-                health::TESTED_BOARD
-            ))
-            .size(13)
-            .color(AMBER)]
+            column![
+                text(format!(
+                    "MechRevo Control was built and tested on the Wujie 14XA (board {}). This laptop reports board \"{b}\". The service writes to the embedded controller, whose layout differs between models, so turn it on only if you accept that.",
+                    health::TESTED_BOARD
+                ))
+                .size(13)
+                .color(AMBER)
+            ]
             .into(),
         ));
     }
@@ -1150,52 +1768,38 @@ fn mismatch_card<'a>(daemon: &str, fixing: bool) -> Element<'a, Message> {
     )
 }
 
-/// About page: should the tray start at login? Hidden when there is no user unit to toggle.
-fn startup_card<'a>(login: Option<bool>) -> Element<'a, Message> {
-    match login {
-        None => column![].into(),
-        Some(on) => card(
-            "Startup",
-            column![
-                text("Show the tray icon when you log in.").size(13),
-                row![
-                    button(text("On").font(SEMI).size(14))
-                        .padding([8, 16])
-                        .style(seg_style(on))
-                        .on_press(Message::SetLogin(true)),
-                    button(text("Off").font(SEMI).size(14))
-                        .padding([8, 16])
-                        .style(seg_style(!on))
-                        .on_press(Message::SetLogin(false)),
-                ]
-                .spacing(8),
-            ]
-            .spacing(8)
-            .into(),
-        ),
-    }
-}
-
-fn daemon_mismatch(daemon: Option<&str>) -> Option<String> {
-    match daemon {
-        Some(d) if d == VERSION => None,
-        Some(d) => Some(format!("daemon is {d}: restart mechctl.service to match")),
-        None => Some("daemon not running".into()),
-    }
-}
-
-fn about_view<'a>(daemon: Option<&str>, login: Option<bool>) -> Element<'a, Message> {
+fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
     let mut title = column![
         text(APP_NAME).font(BOLD).size(30),
         text(APP_EXPANDED).size(14).color(MUTED),
         text(format!("Version {VERSION}")).size(13).color(MUTED),
     ]
     .spacing(2);
-    // only take up room when there is something to say
-    if let Some(m) = daemon_mismatch(daemon) {
-        title = title.push(text(m).size(12).color(Color::from_rgb(0.9, 0.64, 0.24)));
+    // only take up room when there is something to say, and say it with a button
+    match setup {
+        Setup::Ready => {}
+        Setup::Mismatch(d) => {
+            title = title.push(
+                row![
+                    text(format!("The background service is {d}.")).size(12).color(AMBER),
+                    fix_button("Restart it", Fix::Restart, fixing),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+        _ => {
+            title = title.push(
+                row![
+                    text("The background service is not running.").size(12).color(AMBER),
+                    fix_button("Turn it on", Fix::TurnOn, fixing),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
     }
-    let mut body = column![
+    let body = column![
         title,
         text("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA (AMD Ryzen 7 H 255).")
             .size(14),
@@ -1235,18 +1839,10 @@ fn about_view<'a>(daemon: Option<&str>, login: Option<bool>) -> Element<'a, Mess
             .spacing(4)
             .into()
         ),
+        plain_button("Back", Message::ShowPage(Page::Main)),
     ]
     .spacing(12)
     .padding(16);
-    if login.is_some() {
-        body = body.push(startup_card(login));
-    }
-    body = body.push(
-        button(text("Back").font(SEMI).size(14))
-            .padding([8, 16])
-            .style(seg_style(false))
-            .on_press(Message::ShowAbout(false)),
-    );
     container(body).width(Length::Fill).height(Length::Fill).style(root_style).into()
 }
 
@@ -1292,6 +1888,8 @@ fn legend<'a>() -> Element<'a, Message> {
 struct Chart {
     history: Vec<Sample>,
     now: Instant,
+    /// Seconds of history shown across the width.
+    range: f32,
 }
 
 /// Left axis (fan RPM) and right axis (CPU temperature), both drawn with four intervals
@@ -1352,8 +1950,8 @@ impl<Msg> canvas::Program<Msg> for Chart {
         }
 
         // vertical grid + time axis, in seconds before now
-        let x_at = |age: f32| x0 + (x1 - x0) * (1.0 - age / HISTORY_SECS);
-        for age in [120.0_f32, 90.0, 60.0, 30.0, 0.0] {
+        let x_at = |age: f32| x0 + (x1 - x0) * (1.0 - age / self.range);
+        for age in time_ticks(self.range) {
             let x = x_at(age);
             f.stroke(&canvas::Path::line(Point::new(x, y0), Point::new(x, y1)), grid);
             let text = if age == 0.0 {
@@ -1361,7 +1959,7 @@ impl<Msg> canvas::Program<Msg> for Chart {
             } else {
                 format!("-{}:{:02}", (age as u32) / 60, (age as u32) % 60)
             };
-            let align = if age == HISTORY_SECS {
+            let align = if age == self.range {
                 Align::Left
             } else if age == 0.0 {
                 Align::Right
@@ -1385,7 +1983,7 @@ impl<Msg> canvas::Program<Msg> for Chart {
             });
             f.stroke(&path, canvas::Stroke::default().with_color(color).with_width(2.0));
         };
-        let in_range = |s: &&Sample| age(s) <= HISTORY_SECS;
+        let in_range = |s: &&Sample| age(s) <= self.range;
         for (k, color) in [(0usize, ACCENT), (1, ACCENT_HI)] {
             let pts = self
                 .history
@@ -1514,7 +2112,7 @@ fn main() -> iced::Result {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--page about] [--demo-setup STATE] [--demo-board NAME], --dump-icons FILE, --dump-app-icon DIR\n  (--demo-setup: ready, mismatch, not-installed, needs-module, stopped, stopped-enabled, failed, starting)"
+            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--page about|settings] [--mini] [--demo-update VERSION] [--demo-setup STATE] [--demo-board NAME], --dump-icons FILE, --dump-app-icon DIR\n  (--demo-setup: ready, mismatch, not-installed, needs-module, stopped, stopped-enabled, failed, starting)"
         );
         return Ok(());
     }
@@ -1543,4 +2141,35 @@ fn main() -> iced::Result {
         .font(include_bytes!("../assets/fonts/Manrope-bold.ttf").as_slice())
         .default_font(MANROPE)
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chart_ticks_follow_the_range() {
+        assert_eq!(time_ticks(120.0), vec![120.0, 90.0, 60.0, 30.0, 0.0]);
+        assert_eq!(time_ticks(300.0), vec![300.0, 240.0, 180.0, 120.0, 60.0, 0.0]);
+        assert_eq!(time_ticks(900.0), vec![900.0, 720.0, 540.0, 360.0, 180.0, 0.0]);
+        for r in CHART_RANGES {
+            let t = time_ticks(r as f32);
+            assert_eq!(t[0], r as f32);
+            assert_eq!(*t.last().unwrap(), 0.0);
+        }
+    }
+
+    #[test]
+    fn ages_read_naturally() {
+        assert_eq!(ago(1000, 1030), "just now");
+        assert_eq!(ago(1000, 1000 + 600), "10 min ago");
+        assert_eq!(ago(1000, 1000 + 7200), "2 h ago");
+        assert_eq!(ago(1000, 1000 + 3 * 86_400), "3 days ago");
+        assert_eq!(ago(5000, 1000), "just now", "a clock set back is not a negative age");
+    }
+
+    #[test]
+    fn history_is_kept_for_the_longest_range() {
+        assert_eq!(HISTORY_SECS, *CHART_RANGES.iter().max().unwrap() as f32);
+    }
 }

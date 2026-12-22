@@ -158,13 +158,15 @@ pub fn probe(daemon_version: Option<String>, gui_version: &str) -> Setup {
     })
 }
 
-/// How to get the kernel module on this distribution, from /etc/os-release.
-pub fn module_hint() -> String {
-    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    hint_for(&os)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Distro {
+    Arch,
+    Debian,
+    Fedora,
+    Other,
 }
 
-fn hint_for(os_release: &str) -> String {
+fn distro(os_release: &str) -> Distro {
     let ids: String = os_release
         .lines()
         .filter(|l| l.starts_with("ID=") || l.starts_with("ID_LIKE="))
@@ -173,46 +175,78 @@ fn hint_for(os_release: &str) -> String {
         .join(" ");
     let has = |w: &str| ids.split_whitespace().any(|x| x == w);
     if has("arch") || has("cachyos") || has("manjaro") {
-        "sudo pacman -S acpi_call-dkms".into()
+        Distro::Arch
     } else if has("debian") || has("ubuntu") {
-        "sudo apt install acpi-call-dkms".into()
+        Distro::Debian
     } else if has("fedora") || has("rhel") {
-        "install akmod-acpi_call (RPM Fusion)".into()
+        Distro::Fedora
     } else {
-        "install the acpi_call kernel module (acpi-call-dkms or similar)".into()
+        Distro::Other
     }
 }
 
-/// What the buttons run. Both ask for the password through the desktop's polkit dialog.
+/// How to get the kernel module on this distribution, as words (the window offers a button where it can do it itself).
+pub fn module_hint() -> String {
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    hint_for(&os)
+}
+
+fn hint_for(os_release: &str) -> String {
+    match distro(os_release) {
+        Distro::Arch => "sudo pacman -S acpi_call-dkms".into(),
+        Distro::Debian => "sudo apt install acpi-call-dkms".into(),
+        Distro::Fedora => "install akmod-acpi_call (RPM Fusion)".into(),
+        Distro::Other => "install the acpi_call kernel module (acpi-call-dkms or similar)".into(),
+    }
+}
+
+/// What the buttons run. All of them ask for the password through the desktop's polkit dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fix {
     /// enable at boot and start now
     TurnOn,
     Restart,
+    /// install the acpi_call kernel module with the distribution's package manager (None on distributions we do not know)
+    InstallModule,
+}
+
+/// A failed fix: what to show, and the command to offer for copying when running it ourselves was not possible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixError {
+    pub message: String,
+    pub command: Option<String>,
+}
+
+fn strs(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+/// The package-manager command that installs the kernel module, from /etc/os-release.
+pub fn module_install_argv(os_release: &str) -> Option<Vec<String>> {
+    match distro(os_release) {
+        Distro::Arch => Some(strs(&["pacman", "-S", "--needed", "--noconfirm", "acpi_call-dkms"])),
+        Distro::Debian => Some(strs(&["apt-get", "install", "-y", "acpi-call-dkms"])),
+        _ => None,
+    }
 }
 
 impl Fix {
-    fn args(self) -> [&'static str; 4] {
+    pub fn argv(self) -> Option<Vec<String>> {
         match self {
-            Fix::TurnOn => ["systemctl", "enable", "--now", "mechctl.service"],
-            Fix::Restart => ["systemctl", "restart", "mechctl.service", ""],
+            Fix::TurnOn => Some(strs(&["systemctl", "enable", "--now", "mechctl.service"])),
+            Fix::Restart => Some(strs(&["systemctl", "restart", "mechctl.service"])),
+            Fix::InstallModule => module_install_argv(&std::fs::read_to_string("/etc/os-release").unwrap_or_default()),
         }
     }
 
-    fn command_text(self) -> String {
-        self.args().iter().filter(|a| !a.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    /// The same command as a person would type it.
+    pub fn command_text(self) -> String {
+        self.argv().map(|a| format!("sudo {}", a.join(" "))).unwrap_or_default()
     }
 }
 
-/// `Ok(())` also for "the user closed the password dialog" (nothing changed, nothing to report).
-pub fn run_fix(fix: Fix) -> Result<(), String> {
-    let args: Vec<&str> = fix.args().iter().copied().filter(|a| !a.is_empty()).collect();
-    let out = Command::new("pkexec").args(&args).output().map_err(|_| {
-        format!(
-            "cannot ask for permission (pkexec is not installed). In a terminal: sudo {}",
-            fix.command_text()
-        )
-    })?;
+fn pkexec(args: &[String]) -> Result<(), String> {
+    let out = Command::new("pkexec").args(args).output().map_err(|_| "no-pkexec".to_string())?;
     match out.status.code() {
         Some(0) => Ok(()),
         Some(126) | Some(127) => Ok(()), // dialog dismissed / not authorized: the user chose not to
@@ -220,12 +254,42 @@ pub fn run_fix(fix: Fix) -> Result<(), String> {
             let err = String::from_utf8_lossy(&out.stderr);
             let err = err.trim();
             Err(if err.is_empty() {
-                format!("`{}` failed", fix.command_text())
+                "the command failed".into()
             } else {
                 err.to_string()
             })
         }
     }
+}
+
+/// `Ok(())` also for "the user closed the password dialog" (nothing changed, nothing to report).
+pub fn run_fix(fix: Fix) -> Result<(), FixError> {
+    let Some(args) = fix.argv() else {
+        return Err(FixError {
+            message: "This distribution is not one the window knows how to install the module on.".into(),
+            command: None,
+        });
+    };
+    pkexec(&args).map_err(|e| {
+        if e == "no-pkexec" {
+            FixError {
+                message: "The password dialog (pkexec) is not installed, so the window cannot do this for you.".into(),
+                command: Some(fix.command_text()),
+            }
+        } else {
+            FixError { message: e, command: None }
+        }
+    })
+}
+
+/// The last lines the service logged, if the journal is readable by this user.
+pub fn journal_tail() -> Option<String> {
+    let o = Command::new("journalctl")
+        .args(["-u", "mechctl.service", "-b", "-n", "8", "--no-pager", "-o", "cat"])
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (o.status.success() && !t.is_empty()).then_some(t)
 }
 
 // ---- start the tray at login -------------------------------------------------
@@ -253,15 +317,21 @@ pub fn set_login(on: bool) -> Result<(), String> {
     if !o.status.success() {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
     }
-    // enabled for every user by a package (`systemctl --global enable`): a user-level disable cannot undo that
-    if login_enabled() != Some(on) {
-        return Err(if on {
-            "could not enable the tray at login".into()
-        } else {
-            "it is enabled for all users by the package; run: sudo systemctl --global disable mechgui".into()
-        });
+    if login_enabled() == Some(on) {
+        return Ok(());
     }
-    Ok(())
+    // a package enabled it for every user (`systemctl --global enable`); undoing that is a system change, so ask for permission
+    if !on {
+        pkexec(&strs(&["systemctl", "--global", "disable", "mechgui.service"]))?;
+        if login_enabled() == Some(false) {
+            return Ok(());
+        }
+    }
+    Err(if on {
+        "could not enable the tray at login".into()
+    } else {
+        "the tray is still enabled at login".into()
+    })
 }
 
 #[cfg(test)]
@@ -376,7 +446,20 @@ mod tests {
 
     #[test]
     fn fix_commands_read_naturally() {
-        assert_eq!(Fix::TurnOn.command_text(), "systemctl enable --now mechctl.service");
-        assert_eq!(Fix::Restart.command_text(), "systemctl restart mechctl.service");
+        assert_eq!(Fix::TurnOn.command_text(), "sudo systemctl enable --now mechctl.service");
+        assert_eq!(Fix::Restart.command_text(), "sudo systemctl restart mechctl.service");
+    }
+
+    #[test]
+    fn the_module_installs_only_where_the_package_manager_is_known() {
+        let arch = module_install_argv("ID=cachyos\nID_LIKE=arch\n").unwrap();
+        assert_eq!(arch[0], "pacman");
+        assert!(arch.contains(&"--noconfirm".to_string()));
+        assert_eq!(module_install_argv("ID=ubuntu\nID_LIKE=debian\n").unwrap()[0], "apt-get");
+        assert!(
+            module_install_argv("ID=fedora\n").is_none(),
+            "no stock package: the window explains instead"
+        );
+        assert!(module_install_argv("").is_none());
     }
 }
