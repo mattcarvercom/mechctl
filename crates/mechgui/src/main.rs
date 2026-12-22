@@ -586,6 +586,74 @@ fn temps_now(st: &Status) -> [Option<f32>; 3] {
     TEMPS.map(|(_, src, label, _, _)| st.temps.iter().find(|t| t.source == src && t.label == label).map(|t| t.celsius))
 }
 
+/// Where the chart history waits across a restart of the program (per login, in memory-backed storage).
+fn history_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(|d| std::path::Path::new(&d).join("mechgui-history"))
+}
+
+fn unix_secs() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Written just before the program restarts itself (for example to change always on top).
+fn save_history(h: &VecDeque<Sample>) {
+    let Some(path) = history_path() else { return };
+    let now = Instant::now();
+    let mut out = format!("{}\n", unix_secs());
+    let opt = |v: Option<String>| v.unwrap_or_else(|| "-".to_string());
+    for s in h {
+        let age = now.saturating_duration_since(s.at).as_secs_f32();
+        out.push_str(&format!(
+            "{age:.2} {} {} {} {} {}\n",
+            opt(s.rpm[0].map(|v| v.to_string())),
+            opt(s.rpm[1].map(|v| v.to_string())),
+            opt(s.temp[0].map(|v| format!("{v:.1}"))),
+            opt(s.temp[1].map(|v| format!("{v:.1}"))),
+            opt(s.temp[2].map(|v| format!("{v:.1}"))),
+        ));
+    }
+    let _ = std::fs::write(path, out);
+}
+
+/// The history saved by `save_history`, if it is fresh; the file is consumed so it is only ever used once.
+fn load_history() -> VecDeque<Sample> {
+    let mut h = VecDeque::new();
+    let Some(path) = history_path() else { return h };
+    let Ok(text) = std::fs::read_to_string(&path) else { return h };
+    let _ = std::fs::remove_file(&path);
+    let mut lines = text.lines();
+    let Some(saved) = lines.next().and_then(|l| l.parse::<f64>().ok()) else {
+        return h;
+    };
+    let gone = (unix_secs() - saved).max(0.0) as f32;
+    let now = Instant::now();
+    for l in lines {
+        let f: Vec<&str> = l.split(' ').collect();
+        if f.len() != 6 {
+            continue;
+        }
+        let Some(age) = f[0].parse::<f32>().ok().map(|a| a + gone) else {
+            continue;
+        };
+        if age > HISTORY_SECS {
+            continue;
+        }
+        let Some(at) = now.checked_sub(Duration::from_secs_f32(age)) else {
+            continue;
+        };
+        let n = |i: usize| f[i].parse::<u32>().ok();
+        let t = |i: usize| f[i].parse::<f32>().ok();
+        h.push_back(Sample {
+            at,
+            rpm: [n(1), n(2)],
+            temp: [t(3), t(4), t(5)],
+        });
+    }
+    h
+}
+
 fn boot() -> (App, Task<Message>) {
     let status = status_any(Path::new(SOCKET_PATH));
     let tray = MechTray { status: status.clone() }
@@ -595,7 +663,7 @@ fn boot() -> (App, Task<Message>) {
     let tray_only = std::env::args().any(|a| a == "--tray");
     let mut app = App {
         status,
-        history: VecDeque::new(),
+        history: load_history(),
         window: None,
         busy: false,
         error: None,
@@ -960,6 +1028,9 @@ impl App {
                 }
                 if self.page == Page::Settings {
                     extra.extend(["--goto", "settings", "--goto-delay", "0.4"]);
+                }
+                if backend::needs_restart(b) {
+                    save_history(&self.history);
                 }
                 backend::restart_for(b, self.window.is_some(), &extra);
                 match self.window {
@@ -2364,6 +2435,30 @@ mod tests {
             assert_eq!(t[0], r as f32);
             assert_eq!(*t.last().unwrap(), 0.0);
         }
+    }
+
+    #[test]
+    fn history_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("mechgui-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: only this test touches the variable
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
+        let now = Instant::now();
+        let mut h = VecDeque::new();
+        for k in 0..3u64 {
+            h.push_back(Sample {
+                at: now - Duration::from_secs(10 * (3 - k)),
+                rpm: [Some(2000 + k as u32), None],
+                temp: [Some(40.0 + k as f32), None, Some(31.0)],
+            });
+        }
+        save_history(&h);
+        let back = load_history();
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[2].rpm, [Some(2002), None]);
+        assert_eq!(back[0].temp, [Some(40.0), None, Some(31.0)]);
+        assert!(load_history().is_empty(), "the file is used once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
