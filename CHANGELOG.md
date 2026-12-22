@@ -10,6 +10,8 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 ## [Unreleased]
 
 ### Added
+
+- The history chart also draws the iGPU and SSD temperatures; the Temperatures card (and the mini window) shows all three as color-matched values with small gauges.
 - Mini window: just the history chart and the heat bars in a small frameless window (`--mini` to start in it): drag it from anywhere that is not a button; it has pin (always on top), full window and close buttons.
 - Settings page: update-check frequency (never, daily, weekly, monthly) with "Check now", closing the window keeps the app in the tray or quits,
   always on top, tray at login. Stored per user in `~/.config/mechgui/settings.json`.

@@ -33,6 +33,10 @@ const ACCENT: Color = Color::from_rgb(0.369, 0.353, 0.894); // #5e5ae4
 const ACCENT_HI: Color = Color::from_rgb(0.51, 0.49, 0.96);
 const GOOD: Color = Color::from_rgb(0.18, 0.62, 0.42);
 const WARM: Color = Color::from_rgb(0.88, 0.325, 0.239);
+/// Chart line and gauge colors of the three temperatures.
+const T_CPU: Color = WARM;
+const T_IGPU: Color = Color::from_rgb(0.22, 0.74, 0.80);
+const T_SSD: Color = Color::from_rgb(0.93, 0.76, 0.28);
 const RADIUS: f32 = 4.0;
 
 const MANROPE: Font = Font::with_name("Manrope");
@@ -425,7 +429,8 @@ const HISTORY_SECS: f32 = 900.0;
 struct Sample {
     at: Instant,
     rpm: [Option<u32>; 2],
-    cpu: Option<f32>,
+    /// CPU, iGPU, SSD in °C.
+    temp: [Option<f32>; 3],
 }
 
 struct App {
@@ -515,7 +520,7 @@ enum Message {
 
 const WINDOW_W: f32 = 560.0;
 const MINI_W: f32 = 440.0;
-const MINI_H: f32 = 280.0;
+const MINI_H: f32 = 250.0;
 
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
 /// Measured from captures of each screen (content bottom, logical px) plus 24 px of slack; the content still
@@ -526,8 +531,8 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
         Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
-            Setup::Ready => 779.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 918.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Ready => 742.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 881.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::NotInstalled => 322.0,
             other => {
                 let base = match other {
@@ -569,11 +574,15 @@ fn level_for(on_top: bool) -> window::Level {
     }
 }
 
-fn cpu_temp(st: &Status) -> Option<f32> {
-    st.temps
-        .iter()
-        .find(|t| t.source == "k10temp" && t.label == "Tctl")
-        .map(|t| t.celsius)
+/// The three temperatures worth showing: name, hwmon source, sensor label, gauge maximum, color.
+const TEMPS: [(&str, &str, &str, f32, Color); 3] = [
+    ("CPU", "k10temp", "Tctl", 100.0, T_CPU),
+    ("iGPU", "amdgpu", "edge", 100.0, T_IGPU),
+    ("SSD", "nvme", "Composite", 85.0, T_SSD),
+];
+
+fn temps_now(st: &Status) -> [Option<f32>; 3] {
+    TEMPS.map(|(_, src, label, _, _)| st.temps.iter().find(|t| t.source == src && t.label == label).map(|t| t.celsius))
 }
 
 fn boot() -> (App, Task<Message>) {
@@ -685,7 +694,7 @@ impl App {
         let s = Sample {
             at: now,
             rpm: [rpm(0), rpm(1)],
-            cpu: cpu_temp(&self.status),
+            temp: temps_now(&self.status),
         };
         self.history.push_back(s);
         // keep a little past the edge so the line leaves the chart cleanly
@@ -1203,7 +1212,7 @@ impl App {
         }
 
         // temperatures
-        c = c.push(card("Temperatures", temp_rows(st).into()));
+        c = c.push(card("Temperatures", temp_rows(st)));
 
         container(scrollable(c))
             .width(Length::Fill)
@@ -1490,47 +1499,40 @@ fn range_label(secs: u32) -> String {
 }
 
 fn legend_compact<'a>() -> Element<'a, Message> {
-    row![
-        text("● Fan 1").size(12).color(ACCENT),
-        text("● Fan 2").size(12).color(ACCENT_HI),
-        text("● CPU °C").size(12).color(WARM)
-    ]
-    .spacing(14)
-    .into()
+    row![text("● Fan 1").size(12).color(ACCENT), text("● Fan 2").size(12).color(ACCENT_HI),]
+        .spacing(14)
+        .into()
 }
 
-fn temp_rows<'a>(st: &Status) -> Column<'a, Message> {
-    let mut temps: Column<Message> = column![].spacing(6);
-    for t in st.temps.iter().filter(|t| {
-        matches!(
-            (t.source.as_str(), t.label.as_str()),
-            ("k10temp", "Tctl") | ("amdgpu", "edge") | ("nvme", "Composite")
-        )
-    }) {
-        let (name, max) = match t.source.as_str() {
-            "k10temp" => ("CPU", 100.0),
-            "amdgpu" => ("iGPU", 100.0),
-            _ => ("SSD", 85.0),
-        };
-        let color = if t.celsius > max - 12.0 { WARM } else { GOOD };
-        temps = temps.push(
-            row![
-                text(name).size(13).width(Length::Fixed(60.0)),
-                progress_bar(0.0..=max, t.celsius)
+/// The three temperatures side by side: a colored dot (the chart line), the value, and a small gauge.
+fn temp_rows<'a>(st: &Status) -> Element<'a, Message> {
+    let now = temps_now(st);
+    let mut r = row![].spacing(16);
+    for (k, (name, _, _, max, color)) in TEMPS.iter().enumerate() {
+        let v = now[k];
+        let hot = v.is_some_and(|c| c > max - 12.0);
+        let shown = v.map_or("–".to_string(), |c| format!("{c:.0} °C"));
+        r = r.push(
+            column![
+                row![
+                    text("●").size(12).color(*color),
+                    text(*name).size(13),
+                    container(text(shown).size(13).color(if hot { WARM } else { TEXT }))
+                        .width(Length::Fill)
+                        .align_x(Alignment::End),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+                progress_bar(0.0..=*max, v.unwrap_or(0.0))
                     .length(Length::Fill)
-                    .girth(6)
-                    .style(bar_style(color)),
-                text(format!("{:.0} °C", t.celsius))
-                    .size(13)
-                    .width(Length::Fixed(60.0))
-                    .align_x(Alignment::End),
+                    .girth(4)
+                    .style(bar_style(*color)),
             ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+            .spacing(5)
+            .width(Length::FillPortion(1)),
         );
     }
-
-    temps
+    r.into()
 }
 
 // ---- round icon buttons ------------------------------------------------------
@@ -2054,9 +2056,8 @@ fn card<'a>(title: &str, body: Element<'a, Message>) -> Element<'a, Message> {
 
 fn legend<'a>() -> Element<'a, Message> {
     row![
-        text("● Fan 1 RPM (left axis)").size(12).color(ACCENT),
-        text("● Fan 2 RPM (left axis)").size(12).color(ACCENT_HI),
-        text("● CPU °C (right axis)").size(12).color(WARM)
+        text("● Fan 1 RPM").size(12).color(ACCENT),
+        text("● Fan 2 RPM").size(12).color(ACCENT_HI),
     ]
     .spacing(16)
     .into()
@@ -2172,16 +2173,17 @@ impl<Msg> canvas::Program<Msg> for Chart {
                 .collect();
             series(&mut f, pts, color);
         }
-        let pts = self
-            .history
-            .iter()
-            .filter(in_range)
-            .filter_map(|s| {
-                s.cpu
-                    .map(|t| Point::new(x_at(age(s)), y1 - (y1 - y0) * ((t - T_MIN) / (T_MAX - T_MIN)).clamp(0.0, 1.0)))
-            })
-            .collect();
-        series(&mut f, pts, WARM);
+        for (k, (.., color)) in TEMPS.iter().enumerate() {
+            let pts = self
+                .history
+                .iter()
+                .filter(in_range)
+                .filter_map(|s| {
+                    s.temp[k].map(|t| Point::new(x_at(age(s)), y1 - (y1 - y0) * ((t - T_MIN) / (T_MAX - T_MIN)).clamp(0.0, 1.0)))
+                })
+                .collect();
+            series(&mut f, pts, *color);
+        }
         vec![f.into_geometry()]
     }
 }
