@@ -27,7 +27,13 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - A warning when this laptop's board is not the tested one.
 - Developer flags `--demo-setup STATE` and `--demo-board NAME` render those screens for screenshots without touching the system.
 
+### Fixed
+- Changing a window's size from code left it stretched on Wayland (the renderer kept the old size while the compositor squashed the picture): going
+  to Settings or About, and opening Settings afterwards, drew everything distorted. A screen that needs a different size now opens in a new window of
+  that size. The tray-at-login state and the service log are read before a window opens, so a page no longer changes size right after it appears.
+
 ### Changed
+- The main window no longer shows the version at the bottom (it is on the About page). Escape goes back from About and Settings. The tray menu has Settings.
 - Main window no longer repeats the name: the window title says MechRevo Control, the header spells out "Mechanical Revolution Control" once in small text, and the footer shows only the version.
 - Each screen opens at the height its content needs (the setup screens, About and the main window no longer share one tall window) and resizes when
   the content changes; the minimum height is lower.

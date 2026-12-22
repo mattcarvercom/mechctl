@@ -134,6 +134,7 @@ enum Event {
     Open,
     /// Tray click: show the window, or hide it if it is showing.
     Toggle,
+    Settings,
     Quit,
     About,
     /// A tray action finished (Ok) or failed (Err).
@@ -389,6 +390,14 @@ impl ksni::Tray for MechTray {
         );
         v.push(
             StandardItem {
+                label: "Settings".into(),
+                activate: Box::new(|_| send(Event::Settings)),
+                ..Default::default()
+            }
+            .into(),
+        );
+        v.push(
+            StandardItem {
                 label: "About".into(),
                 activate: Box::new(|_| send(Event::About)),
                 ..Default::default()
@@ -449,6 +458,8 @@ struct App {
     demo: Option<Setup>,
     /// The window size last asked for.
     size: iced::Size,
+    /// Whether the open window was sized with room for the update card.
+    reserved_update: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -469,7 +480,7 @@ enum Message {
     Tray(Event),
     Opened,
     /// What `health::probe` found out about a daemon that is not answering.
-    Probed(Box<Setup>),
+    Probed(Box<(Setup, Option<String>)>),
     /// The setup card's button.
     Fix(Fix),
     Fixed(Result<(), health::FixError>),
@@ -484,6 +495,8 @@ enum Message {
     CloseWindow,
     SetRange(u32),
     SetUpdateCheck(UpdateCheck),
+    /// Escape: back from About or Settings.
+    Escape,
     /// Hourly: check for a release if the chosen interval has passed.
     UpdateTick,
     CheckUpdate,
@@ -492,7 +505,6 @@ enum Message {
     SetKeepInTray(bool),
     SetOnTop(bool),
     Copy(String),
-    Journal(Option<String>),
     OpenLink(&'static str),
     OpenUrl(String),
     Closed(window::Id),
@@ -514,15 +526,15 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
         Page::Settings => 567.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
-            Setup::Ready => 845.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 984.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::NotInstalled => 347.0,
+            Setup::Ready => 820.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 959.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::NotInstalled => 322.0,
             other => {
                 let base = match other {
-                    Setup::Starting => 313.0,
-                    Setup::NeedsModule => 399.0,
-                    Setup::Failed { .. } if log => 501.0,
-                    _ => 329.0, // stopped, failed without a log
+                    Setup::Starting => 288.0,
+                    Setup::NeedsModule => 375.0,
+                    Setup::Failed { .. } if log => 462.0,
+                    _ => 305.0, // stopped, failed without a log
                 };
                 base + if untested { 129.0 } else { 0.0 }
             }
@@ -602,6 +614,7 @@ fn boot() -> (App, Task<Message>) {
         login: None,
         demo: arg_value("--demo-setup").and_then(|n| demo_setup(&n)),
         size: iced::Size::new(0.0, 0.0),
+        reserved_update: false,
     };
     if arg_value("--demo-board").is_some() {
         app.untested = arg_value("--demo-board");
@@ -614,8 +627,11 @@ fn boot() -> (App, Task<Message>) {
     } else if app.status.version.as_deref() != Some(VERSION) {
         // find out now, so the window opens at the right size instead of jumping once the probe returns
         app.setup = health::probe(app.status.version.clone(), VERSION);
+        if matches!(app.setup, Setup::Failed { .. }) {
+            app.journal = health::journal_tail();
+        }
     }
-    app.size = app.wanted_size();
+    app.size = app.open_size();
     app.record();
     let task = if tray_only {
         Task::none()
@@ -635,18 +651,31 @@ fn boot() -> (App, Task<Message>) {
         }
     };
     // sort out right away whether the daemon is healthy, instead of after the first tick
-    let login = if app.page == Page::Settings {
-        blocking(health::login_enabled).map(Message::LoginState)
-    } else {
-        Task::none()
-    };
+    // asked at start, not when Settings opens: the page's size depends on it, and a size change means a new window
+    app.login = health::login_enabled();
+    let login = Task::none();
     // the first scheduled update check; never from the screenshot switches
     let first_check = if arg_value("--screenshot").is_some() {
         Task::none()
     } else {
         Task::done(Message::UpdateTick)
     };
-    (app, Task::batch([task, App::fetch(), login, first_check]))
+    // developer switch: `--goto settings --goto-delay 3` navigates by itself, to watch the window change size without clicking
+    let goto = match arg_value("--goto").as_deref() {
+        Some(name @ ("about" | "settings" | "main")) => {
+            let page = match name {
+                "about" => Page::About,
+                "settings" => Page::Settings,
+                _ => Page::Main,
+            };
+            let ms = arg_value("--goto-delay")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(3000, |s| (s * 1000.0) as u64);
+            blocking(move || std::thread::sleep(Duration::from_millis(ms))).map(move |_| Message::ShowPage(page))
+        }
+        _ => Task::none(),
+    };
+    (app, Task::batch([task, App::fetch(), login, first_check, goto]))
 }
 
 impl App {
@@ -699,15 +728,17 @@ impl App {
                 self.page,
                 &self.setup,
                 self.untested.is_some(),
-                self.update_offer().is_some(),
+                self.reserved_update,
                 self.login.is_some(),
                 self.journal.is_some(),
             ),
         )
     }
 
-    /// Size to open a fresh window at (and remember, so the next resize check starts from it).
+    /// Size to open a fresh window at (and remember, so the next check starts from it). An update card that shows up
+    /// while a window is open does not resize it (it scrolls); the next window is sized for it.
     fn open_size(&mut self) -> iced::Size {
+        self.reserved_update = self.update_offer().is_some();
         self.size = self.wanted_size();
         self.size
     }
@@ -716,9 +747,14 @@ impl App {
         let task = self.handle(m);
         let want = self.wanted_size();
         match self.window {
-            Some(id) if (want.width - self.size.width).abs() > 0.5 || (want.height - self.size.height).abs() > 0.5 => {
-                self.size = want;
-                Task::batch([task, window::resize(id, want)])
+            Some(old) if (want.width - self.size.width).abs() > 0.5 || (want.height - self.size.height).abs() > 0.5 => {
+                // A live resize never reaches the renderer on Wayland (the compositor stretches the old picture), so a
+                // different size means a new window. `self.window` is replaced first, so closing the old one is not "the user
+                // closed the window".
+                let size = self.open_size();
+                let (id, open) = window::open(window_settings(size, self.settings.always_on_top, self.mini));
+                self.window = Some(id);
+                Task::batch([task, open.map(|_| Message::Opened), window::close(old)])
             }
             _ => task,
         }
@@ -747,20 +783,12 @@ impl App {
                 }
                 self.check_health()
             }
-            Message::Probed(setup) => {
+            Message::Probed(found) => {
                 self.probing = false;
                 if self.demo.is_none() {
-                    self.setup = *setup;
+                    // setup and its log arrive together, so the window changes size once
+                    (self.setup, self.journal) = *found;
                 }
-                if matches!(self.setup, Setup::Failed { .. }) {
-                    blocking(health::journal_tail).map(Message::Journal)
-                } else {
-                    self.journal = None;
-                    Task::none()
-                }
-            }
-            Message::Journal(j) => {
-                self.journal = j;
                 Task::none()
             }
             Message::Fix(fix) => {
@@ -840,20 +868,19 @@ impl App {
             Message::ShowPage(page) => {
                 self.page = page;
                 self.mini = false;
-                if page == Page::Settings {
-                    blocking(health::login_enabled).map(Message::LoginState)
-                } else {
-                    Task::none()
+                Task::none()
+            }
+            Message::Escape => {
+                if self.page != Page::Main {
+                    self.page = Page::Main;
                 }
+                Task::none()
             }
             Message::ToggleMini => {
                 self.mini = !self.mini;
                 self.page = Page::Main;
-                // the mini window has no frame (like a media player's); the full one gets it back
-                match self.window {
-                    Some(id) => window::toggle_decorations(id),
-                    None => Task::none(),
-                }
+                // the mini window has no frame (like a media player's): the window is reopened, at its new size, with or without one
+                Task::none()
             }
             Message::DragWindow => match self.window {
                 Some(id) => window::drag(id),
@@ -927,6 +954,18 @@ impl App {
                 let _ = std::process::Command::new("xdg-open").arg(url).spawn();
                 Task::none()
             }
+            Message::Tray(Event::Settings) => {
+                self.page = Page::Settings;
+                self.mini = false;
+                match self.window {
+                    Some(id) => window::gain_focus(id),
+                    None => {
+                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
+                        self.window = Some(id);
+                        t.map(|_| Message::Opened)
+                    }
+                }
+            }
             Message::Tray(Event::About) => {
                 self.page = Page::About;
                 self.mini = false;
@@ -981,7 +1020,12 @@ impl App {
             return Task::none();
         }
         self.probing = true;
-        blocking(move || Box::new(health::probe(daemon, VERSION))).map(Message::Probed)
+        blocking(move || {
+            let setup = health::probe(daemon, VERSION);
+            let log = matches!(setup, Setup::Failed { .. }).then(health::journal_tail).flatten();
+            Box::new((setup, log))
+        })
+        .map(Message::Probed)
     }
 
     fn apply(&mut self, req: Request) -> Task<Message> {
@@ -1000,6 +1044,13 @@ impl App {
         Subscription::batch([
             iced::time::every(every).map(|_| Message::Tick),
             window::close_events().map(Message::Closed),
+            iced::keyboard::listen().filter_map(|e| match e {
+                iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                } => Some(Message::Escape),
+                _ => None,
+            }),
             Subscription::run(tray_events),
         ])
     }
@@ -1153,8 +1204,6 @@ impl App {
 
         // temperatures
         c = c.push(card("Temperatures", temp_rows(st).into()));
-
-        c = c.push(text(format!("Version {VERSION}")).size(12).color(MUTED));
 
         container(scrollable(c))
             .width(Length::Fill)
@@ -1316,7 +1365,11 @@ impl App {
             .push(updates)
             .push(card("Window", window.into()))
             .push(plain_button("Back", Message::ShowPage(Page::Main)));
-        container(body).width(Length::Fill).height(Length::Fill).style(root_style).into()
+        container(scrollable(body))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(root_style)
+            .into()
     }
 
     fn charge_choices<'a>(&self, ch: &mech_core::ChargeStatus) -> Element<'a, Message> {
@@ -1883,7 +1936,11 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
     ]
     .spacing(12)
     .padding(16);
-    container(body).width(Length::Fill).height(Length::Fill).style(root_style).into()
+    container(scrollable(body))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(root_style)
+        .into()
 }
 
 fn control_row<'a>(label: &str, body: Element<'a, Message>) -> Element<'a, Message> {
