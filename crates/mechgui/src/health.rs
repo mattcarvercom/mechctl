@@ -246,7 +246,10 @@ impl Fix {
 }
 
 fn pkexec(args: &[String]) -> Result<(), String> {
-    let out = Command::new("pkexec").args(args).output().map_err(|_| "no-pkexec".to_string())?;
+    let out = crate::backend::host_command("pkexec")
+        .args(args)
+        .output()
+        .map_err(|_| "no-pkexec".to_string())?;
     match out.status.code() {
         Some(0) => Ok(()),
         Some(126) | Some(127) => Ok(()), // dialog dismissed / not authorized: the user chose not to

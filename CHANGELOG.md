@@ -33,6 +33,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - Changing a window's size from code left it stretched on Wayland (the renderer kept the old size while the compositor squashed the picture): going
   to Settings or About, and opening Settings afterwards, drew everything distorted. A screen that needs a different size now opens in a new window of
   that size. The tray-at-login state and the service log are read before a window opens, so a page no longer changes size right after it appears.
+- "Always on top" now works on Wayland desktops too. Wayland does not let a program ask for it, so while it is on mechgui runs through XWayland (X11 compatibility) and returns to native Wayland when it is off. Where there is no XWayland the setting is shown as not available instead of doing nothing.
 
 ### Changed
 - The mini-window button moved from the header to the bottom right of the History card, next to the chart it shows.

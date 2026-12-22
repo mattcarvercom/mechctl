@@ -1,5 +1,6 @@
 //! mechgui: tray icon (right-click to pick power/fan profiles) plus a window.
 
+mod backend;
 mod health;
 mod icon;
 mod settings;
@@ -483,7 +484,7 @@ enum Message {
     SetCharge(Option<u8>),
     Applied(Result<Box<Status>, String>),
     Tray(Event),
-    Opened,
+    Opened(window::Id),
     /// What `health::probe` found out about a daemon that is not answering.
     Probed(Box<(Setup, Option<String>)>),
     /// The setup card's button.
@@ -647,7 +648,7 @@ fn boot() -> (App, Task<Message>) {
     } else {
         let (id, t) = window::open(window_settings(app.size, app.settings.always_on_top, app.mini));
         app.window = Some(id);
-        let open = t.map(|_| Message::Opened);
+        let open = t.map(Message::Opened);
         if arg_value("--screenshot").is_some() {
             // give the window time to draw a few samples first
             let ms = arg_value("--shot-delay")
@@ -763,7 +764,7 @@ impl App {
                 let size = self.open_size();
                 let (id, open) = window::open(window_settings(size, self.settings.always_on_top, self.mini));
                 self.window = Some(id);
-                Task::batch([task, open.map(|_| Message::Opened), window::close(old)])
+                Task::batch([task, open.map(Message::Opened), window::close(old)])
             }
             _ => task,
         }
@@ -847,7 +848,7 @@ impl App {
                 None => {
                     let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                     self.window = Some(id);
-                    t.map(|_| Message::Opened)
+                    t.map(Message::Opened)
                 }
             },
             Message::Tray(Event::Toggle) => match self.window {
@@ -859,7 +860,7 @@ impl App {
                 None => {
                     let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                     self.window = Some(id);
-                    t.map(|_| Message::Opened)
+                    t.map(Message::Opened)
                 }
             },
             Message::Tray(Event::Quit) => iced::exit(),
@@ -867,13 +868,18 @@ impl App {
                 match &r {
                     Err(e) => {
                         self.error = Some(e.clone());
-                        let _ = std::process::Command::new("notify-send").args([APP_NAME, e]).spawn();
+                        let _ = backend::host_command("notify-send").args([APP_NAME, e]).spawn();
                     }
                     Ok(()) => self.error = None,
                 }
                 Self::fetch()
             }
-            Message::Opened => Task::none(),
+            // X11 window managers ignore "keep above" asked for before the window is on screen,
+            // so ask again a moment after it opens
+            Message::Opened(id) if self.settings.always_on_top && backend::can_pin() => {
+                blocking(|| std::thread::sleep(Duration::from_millis(250))).then(move |_| window::set_level(id, window::Level::AlwaysOnTop))
+            }
+            Message::Opened(_) => Task::none(),
             Message::ShowPage(page) => {
                 self.page = page;
                 self.mini = false;
@@ -947,6 +953,15 @@ impl App {
             Message::SetOnTop(b) => {
                 self.settings.always_on_top = b;
                 self.settings.save();
+                // Wayland cannot do this for a program, so the program restarts as an X11 one (see backend.rs)
+                let mut extra: Vec<&str> = Vec::new();
+                if self.mini {
+                    extra.push("--mini");
+                }
+                if self.page == Page::Settings {
+                    extra.extend(["--goto", "settings", "--goto-delay", "0.4"]);
+                }
+                backend::restart_for(b, self.window.is_some(), &extra);
                 match self.window {
                     Some(id) => window::set_level(id, level_for(b)),
                     None => Task::none(),
@@ -955,12 +970,12 @@ impl App {
             Message::OpenUrl(url) => {
                 // only ever a web page: this comes from a network reply
                 if url.starts_with("https://") {
-                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                    let _ = backend::host_command("xdg-open").arg(url).spawn();
                 }
                 Task::none()
             }
             Message::OpenLink(url) => {
-                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                let _ = backend::host_command("xdg-open").arg(url).spawn();
                 Task::none()
             }
             Message::Tray(Event::Settings) => {
@@ -971,7 +986,7 @@ impl App {
                     None => {
                         let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                         self.window = Some(id);
-                        t.map(|_| Message::Opened)
+                        t.map(Message::Opened)
                     }
                 }
             }
@@ -983,7 +998,7 @@ impl App {
                     None => {
                         let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                         self.window = Some(id);
-                        t.map(|_| Message::Opened)
+                        t.map(Message::Opened)
                     }
                 }
             }
@@ -1242,14 +1257,14 @@ impl App {
         let on_top = self.settings.always_on_top;
         let top = row![
             self.range_buttons(),
-            container(
-                row![
-                    icon_button(Glyph::Pin, "Keep on top", Message::SetOnTop(!on_top), on_top),
-                    icon_button(Glyph::Expand, "Full window", Message::ToggleMini, false),
-                    icon_button(Glyph::Close, "Close", Message::CloseWindow, false),
-                ]
-                .spacing(8)
-            )
+            container({
+                let mut r = row![].spacing(8);
+                if backend::can_pin() {
+                    r = r.push(icon_button(Glyph::Pin, "Keep on top", Message::SetOnTop(!on_top), on_top));
+                }
+                r.push(icon_button(Glyph::Expand, "Full window", Message::ToggleMini, false))
+                    .push(icon_button(Glyph::Close, "Close", Message::CloseWindow, false))
+            })
             .width(Length::Fill)
             .align_x(Alignment::End),
         ]
@@ -1333,17 +1348,25 @@ impl App {
             ),
             control_row_tip(
                 "Always on top",
-                Some(if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                    "Asks the desktop to keep the window above others. GNOME and some other Wayland desktops ignore this request from programs; if it has no effect, right-click the title bar and choose Always on Top."
+                Some(if !backend::can_pin() {
+                    "This desktop does not let a program stay above other windows, and the X11 compatibility layer (XWayland) that would allow it is not available."
+                } else if backend::forced_x11() {
+                    "Keeps the window above others. This desktop only allows that for X11 programs, so mechgui runs through its X11 compatibility layer (XWayland) while this is on, and restarts when you change it. The window can look a little larger."
+                } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    "Keeps the window above others. This desktop only allows that for X11 programs, so turning it on restarts mechgui through its X11 compatibility layer (XWayland). The window can look a little larger."
                 } else {
-                    "Asks the desktop to keep the window above others."
+                    "Keeps the window above others."
                 }),
-                row![
-                    seg_button("On", s.always_on_top, Message::SetOnTop(true)),
-                    seg_button("Off", !s.always_on_top, Message::SetOnTop(false)),
-                ]
-                .spacing(8)
-                .into()
+                if backend::can_pin() {
+                    row![
+                        seg_button("On", s.always_on_top, Message::SetOnTop(true)),
+                        seg_button("Off", !s.always_on_top, Message::SetOnTop(false)),
+                    ]
+                    .spacing(8)
+                    .into()
+                } else {
+                    text("Not available here").size(13).color(MUTED).into()
+                }
             ),
         ]
         .spacing(10);
@@ -2304,6 +2327,9 @@ fn main() -> iced::Result {
     if let Some(p) = arg_value("--dump-app-icon") {
         dump_app_icon(&p).expect("write app icon");
         return Ok(());
+    }
+    if arg_value("--screenshot").is_none() {
+        backend::apply_at_startup(Settings::load().always_on_top);
     }
     let (tx, rx) = mpsc::unbounded();
     let _ = EVENTS_TX.set(tx);

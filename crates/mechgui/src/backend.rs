@@ -1,0 +1,108 @@
+//! Always on top, on every desktop.
+//!
+//! On X11 a program can ask to stay above other windows. On Wayland it cannot: the compositor alone
+//! decides, and there is no request for it, on GNOME, KDE, sway or any other. Every Wayland desktop
+//! also runs X11 programs through XWayland, where the request works. So while "Always on top" is on,
+//! mechgui restarts itself as an X11 program (picked by hiding `WAYLAND_DISPLAY` from the toolkit),
+//! and when it is off it goes back to native Wayland. If a desktop has no XWayland, the setting is
+//! not offered rather than offered and ignored.
+
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+
+/// Set on the copy of mechgui that runs as an X11 program on a Wayland desktop.
+const FORCED: &str = "MECHGUI_X11";
+/// Where `WAYLAND_DISPLAY` went while the toolkit was kept from seeing it.
+const SAVED_WAYLAND: &str = "MECHGUI_WAYLAND_DISPLAY";
+
+fn set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// Running as an X11 program on purpose, on a Wayland desktop.
+pub fn forced_x11() -> bool {
+    set(FORCED).is_some()
+}
+
+/// The desktop session is Wayland (whether or not this copy is using it).
+fn wayland_session() -> bool {
+    set("WAYLAND_DISPLAY").is_some() || set(SAVED_WAYLAND).is_some()
+}
+
+/// Whether "Always on top" can work here: always on an X11 session, and on Wayland only with XWayland.
+pub fn can_pin() -> bool {
+    !wayland_session() || set("DISPLAY").is_some()
+}
+
+/// Which backend `on_top` calls for: true for X11-on-Wayland, false for the session's own.
+fn wants_x11(on_top: bool) -> bool {
+    on_top && wayland_session() && set("DISPLAY").is_some()
+}
+
+/// True if turning the setting to `on_top` needs a restart of the program.
+pub fn needs_restart(on_top: bool) -> bool {
+    wants_x11(on_top) != forced_x11()
+}
+
+/// Replace this process with a copy that uses the backend `on_top` calls for. Only returns on failure.
+fn exec_for(on_top: bool, args: &[String]) -> std::io::Error {
+    let exe = std::env::current_exe().unwrap_or_else(|_| "mechgui".into());
+    let mut c = Command::new(exe);
+    c.args(args);
+    if wants_x11(on_top) {
+        if let Some(w) = set("WAYLAND_DISPLAY") {
+            c.env(SAVED_WAYLAND, w);
+        }
+        c.env(FORCED, "1").env_remove("WAYLAND_DISPLAY");
+    } else {
+        if let Some(w) = set(SAVED_WAYLAND) {
+            c.env("WAYLAND_DISPLAY", w);
+        }
+        c.env_remove(FORCED).env_remove(SAVED_WAYLAND);
+    }
+    c.exec()
+}
+
+/// Called first thing in `main`: switch to the backend the saved setting asks for.
+pub fn apply_at_startup(on_top: bool) {
+    if needs_restart(on_top) {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        eprintln!("mechgui: restarting for always-on-top: {}", exec_for(on_top, &args));
+    }
+}
+
+/// The setting changed while running: restart (keeping the window the user is looking at) if the
+/// backend has to change. Returns only if no restart was needed or exec failed.
+pub fn restart_for(on_top: bool, show_window: bool, extra: &[&str]) {
+    if !needs_restart(on_top) {
+        return;
+    }
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        // the new copy must be able to take over the one-instance socket
+        let _ = std::fs::remove_file(std::path::Path::new(&dir).join("mechgui.sock"));
+    }
+    let mut args: Vec<String> = Vec::new();
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--tray" if show_window => {}
+            "--mini" | "--goto-delay" | "--goto" => {
+                if a != "--mini" {
+                    it.next();
+                }
+            }
+            _ => args.push(a),
+        }
+    }
+    args.extend(extra.iter().map(|s| s.to_string()));
+    eprintln!("mechgui: restarting for always-on-top: {}", exec_for(on_top, &args));
+}
+
+/// A helper program (browser, polkit, notifications) belongs to the real desktop, not to our X11 detour.
+pub fn host_command(program: &str) -> Command {
+    let mut c = Command::new(program);
+    if let Some(w) = set(SAVED_WAYLAND) {
+        c.env("WAYLAND_DISPLAY", w).env_remove(SAVED_WAYLAND).env_remove(FORCED);
+    }
+    c
+}
