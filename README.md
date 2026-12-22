@@ -101,14 +101,13 @@ module, which an AppImage cannot install.
 
 ## Languages
 
-The window and the tray menu are translated: English, 简体中文 and 繁體中文 so far. Pick one in Settings → Language, or leave it on
-Automatic, which follows the system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, then `/etc/locale.conf`) and uses English
-when the system language is not one of ours. A text with no translation is shown in English, so nothing is ever blank. The translations
-are machine-made; if one reads wrong, English is the reference. The command line (`mechctl`) is English only.
-
-The languages to add are the ones Synology's DSM supports, which is the set the author's other packages target: Czech, Danish, French,
-German, Hungarian, Italian, Japanese, Korean, Dutch, Norwegian, Polish, Portuguese (Brazil and Portugal), Russian, Spanish, Swedish and
-Turkish.
+The window and the tray menu are translated into 19 languages besides English: 简体中文, 繁體中文, 日本語, 한국어, Čeština, Dansk, Deutsch,
+Español, Français, Italiano, Magyar, Nederlands, Norsk bokmål, Polski, Português (Brasil), Português (Portugal), Русский, Svenska and
+Türkçe (English, Chinese and the others are the languages of Synology's DSM, the set the author's other packages target). Pick one in
+Settings → Language, or leave it on Automatic, which follows the system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, then
+`/etc/locale.conf`) and uses English when the system language is not one of ours. A text with no translation is shown in English, so
+nothing is ever blank. **All translations are machine-made** and have not been reviewed by native speakers; if one reads wrong, English
+is the reference, and a fix is a one-line change to the language's file. The command line (`mechctl`) is English only.
 
 Text in the Chinese languages needs a CJK font on the system (Noto Sans CJK or similar), which every Chinese desktop has.
 

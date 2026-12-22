@@ -6,8 +6,8 @@
 //! `t!("Version {v} is available.", v = version)`; a translation must keep the same `{names}`.
 //!
 //! The language is the one in the settings, or, on "auto", the one the system is set to (falling back to English).
-//! The list below is the set of languages Synology's DSM supports, which is the baseline the author's other
-//! packages target; a language appears in the Settings menu once its file is listed in [`LANGS`].
+//! The list below is English, Chinese (both scripts) and the other languages Synology's DSM supports, which is the
+//! baseline the author's other packages target; a language appears in the Settings menu once its file is listed in [`LANGS`].
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -21,6 +21,23 @@ pub const LANGS: &[(&str, &str, Option<&str>)] = &[
     ("en", "English", None),
     ("zh-CN", "简体中文", Some(include_str!("../locales/zh-CN.json"))),
     ("zh-TW", "繁體中文", Some(include_str!("../locales/zh-TW.json"))),
+    ("ja", "日本語", Some(include_str!("../locales/ja.json"))),
+    ("ko", "한국어", Some(include_str!("../locales/ko.json"))),
+    ("cs", "Čeština", Some(include_str!("../locales/cs.json"))),
+    ("da", "Dansk", Some(include_str!("../locales/da.json"))),
+    ("de", "Deutsch", Some(include_str!("../locales/de.json"))),
+    ("es", "Español", Some(include_str!("../locales/es.json"))),
+    ("fr", "Français", Some(include_str!("../locales/fr.json"))),
+    ("it", "Italiano", Some(include_str!("../locales/it.json"))),
+    ("hu", "Magyar", Some(include_str!("../locales/hu.json"))),
+    ("nl", "Nederlands", Some(include_str!("../locales/nl.json"))),
+    ("nb", "Norsk bokmål", Some(include_str!("../locales/nb.json"))),
+    ("pl", "Polski", Some(include_str!("../locales/pl.json"))),
+    ("pt-BR", "Português (Brasil)", Some(include_str!("../locales/pt-BR.json"))),
+    ("pt-PT", "Português (Portugal)", Some(include_str!("../locales/pt-PT.json"))),
+    ("ru", "Русский", Some(include_str!("../locales/ru.json"))),
+    ("sv", "Svenska", Some(include_str!("../locales/sv.json"))),
+    ("tr", "Türkçe", Some(include_str!("../locales/tr.json"))),
 ];
 
 type Table = HashMap<String, String>;
@@ -177,6 +194,20 @@ mod tests {
         assert_eq!(from_locale("zh_HK"), Some("zh-TW"));
         assert_eq!(from_locale("zh-Hant"), Some("zh-TW"));
         assert_eq!(from_locale("en_US.UTF-8"), Some("en"));
+        assert_eq!(from_locale("de_DE.UTF-8"), Some("de"));
+        assert_eq!(from_locale("ja_JP.UTF-8"), Some("ja"));
+        assert_eq!(from_locale("ko_KR.UTF-8"), Some("ko"));
+        assert_eq!(from_locale("ru_RU.UTF-8"), Some("ru"));
+        assert_eq!(from_locale("pt_BR.UTF-8"), Some("pt-BR"));
+        assert_eq!(from_locale("pt_PT.UTF-8"), Some("pt-PT"));
+        assert_eq!(from_locale("pt"), Some("pt-BR"));
+        assert_eq!(from_locale("nb_NO.UTF-8"), Some("nb"));
+        assert_eq!(from_locale("nn_NO"), Some("nb"));
+        assert_eq!(from_locale("no"), Some("nb"));
+        assert_eq!(from_locale("cs_CZ.UTF-8"), Some("cs"));
+        assert_eq!(from_locale("sv_SE.UTF-8"), Some("sv"));
+        assert_eq!(from_locale("tr_TR.UTF-8"), Some("tr"));
+        assert_eq!(from_locale("fi_FI.UTF-8"), None, "a language we do not have");
         assert_eq!(from_locale("C"), None);
         assert_eq!(from_locale("POSIX"), None);
         assert_eq!(from_locale("xx_YY"), None);
