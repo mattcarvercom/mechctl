@@ -540,7 +540,9 @@ fn power_tip(cpu_khz: Option<(u32, u32)>) -> String {
     }
     t
 }
-const MINI_H: f32 = 250.0;
+/// Content bottom measured at 198, plus the 10 px padding and some slack; the warning line when the service is down needs two more lines.
+const MINI_H: f32 = 214.0;
+const MINI_WARN: f32 = 40.0;
 
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
 /// Measured from captures of each screen (content bottom, logical px) plus 24 px of slack; the content still
@@ -854,7 +856,8 @@ impl App {
     /// The window size this screen needs (see `height_for`).
     fn wanted_size(&self) -> iced::Size {
         if self.mini {
-            return iced::Size::new(MINI_W, MINI_H);
+            let healthy = matches!(self.setup, Setup::Ready | Setup::Mismatch(_));
+            return iced::Size::new(MINI_W, MINI_H + if healthy { 0.0 } else { MINI_WARN });
         }
         iced::Size::new(
             WINDOW_W,
@@ -1373,7 +1376,7 @@ impl App {
                                 false,
                                 iced::widget::tooltip::Position::Right
                             ),
-                            container(self.range_buttons()).width(Length::Fill).align_x(Alignment::End),
+                            container(self.range_buttons(false)).width(Length::Fill).align_x(Alignment::End),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -1400,12 +1403,12 @@ impl App {
     }
 
     /// "2 min | 5 min | 10 min | 15 min": how much history the chart shows.
-    fn range_buttons<'a>(&self) -> Element<'a, Message> {
+    fn range_buttons<'a>(&self, short: bool) -> Element<'a, Message> {
         let cur = self.settings.chart_range_secs;
         let mut r = row![].spacing(4);
         for secs in CHART_RANGES {
             r = r.push(
-                button(text(range_label(secs)).font(SEMI).size(12))
+                button(text(range_label(secs, short)).font(SEMI).size(12))
                     .padding([3, 8])
                     .style(seg_style(cur == secs))
                     .on_press(Message::SetRange(secs)),
@@ -1419,7 +1422,8 @@ impl App {
         let healthy = matches!(self.setup, Setup::Ready | Setup::Mismatch(_));
         let on_top = self.settings.always_on_top;
         let top = row![
-            self.range_buttons(),
+            self.range_buttons(true),
+            legend_compact(),
             container({
                 let mut r = row![].spacing(8);
                 if backend::can_pin() {
@@ -1431,6 +1435,7 @@ impl App {
             .width(Length::Fill)
             .align_x(Alignment::End),
         ]
+        .spacing(14)
         .align_y(Alignment::Center);
         let chart = canvas(Chart {
             history: self.history.iter().copied().collect(),
@@ -1439,9 +1444,7 @@ impl App {
         })
         .width(Length::Fill)
         .height(Length::Fixed(120.0));
-        let mut c: Column<Message> = column![top, chart, legend_compact(), temp_rows(&self.status)]
-            .spacing(8)
-            .padding(10);
+        let mut c: Column<Message> = column![top, chart, temp_rows(&self.status)].spacing(8).padding(10);
         if !healthy {
             c = c.push(
                 text("Fans: the background service is not running (open the full window to fix it).")
@@ -1662,8 +1665,12 @@ fn ago(then: u64, now: u64) -> String {
     }
 }
 
-fn range_label(secs: u32) -> String {
-    format!("{} min", secs / 60)
+fn range_label(secs: u32, short: bool) -> String {
+    if short {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{} min", secs / 60)
+    }
 }
 
 fn legend_compact<'a>() -> Element<'a, Message> {

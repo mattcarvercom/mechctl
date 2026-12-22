@@ -40,6 +40,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - "Always on top" now works on Wayland desktops too. Wayland does not let a program ask for it, so while it is on mechgui runs through XWayland (X11 compatibility) and returns to native Wayland when it is off. Where there is no XWayland the setting is shown as not available instead of doing nothing. The chart history is carried across that restart. Turning it off takes effect at once, and mechgui goes back to normal at its next start.
 
 ### Changed
+- Mini window: the range buttons read 2m, 5m, 10m, 15m and the fan legend sits beside them in the top row, so the window is shorter (it grows a little when the service is not running, to fit the warning).
 - The mini-window button sits next to the History title. The fan cards are titled in the fans' chart colors, which replaces the legend under the chart.
 - Main window: the notes under the controls moved behind "?" icons next to Fans and Charge limit. The charge note now says that above the limit and plugged in the laptop runs from the charger and the battery is not drained (it only comes down when you unplug).
 - Settings: the long explanations moved behind small round "?" icons next to each label (hover to read), so the page shows just the controls.
