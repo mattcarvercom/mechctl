@@ -1327,7 +1327,9 @@ impl App {
                 fans = fans.push(
                     container(
                         column![
-                            text(format!("● {}", f.label)).size(13).color(fan_color(i)),
+                            row![text("●").size(12).color(fan_color(i)), text(f.label.clone()).size(13)]
+                                .spacing(5)
+                                .align_y(Alignment::Center),
                             row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End),
                             progress_bar(0.0..=100.0, duty)
                                 .length(Length::Fill)
@@ -1661,9 +1663,12 @@ fn range_label(secs: u32) -> String {
 }
 
 fn legend_compact<'a>() -> Element<'a, Message> {
-    row![text("● Fan 1").size(12).color(ACCENT), text("● Fan 2").size(12).color(ACCENT_HI),]
-        .spacing(14)
-        .into()
+    let one = |i: usize| {
+        row![text("●").size(12).color(fan_color(i)), text(format!("Fan {}", i + 1)).size(12)]
+            .spacing(5)
+            .align_y(Alignment::Center)
+    };
+    row![one(0), one(1)].spacing(14).into()
 }
 
 /// The three temperatures side by side: a colored dot (the chart line), the value, and a small gauge.
