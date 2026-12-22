@@ -430,7 +430,7 @@ const HISTORY_SECS: f32 = 900.0;
 struct Sample {
     at: Instant,
     rpm: [Option<u32>; 2],
-    /// CPU, iGPU, SSD in °C.
+    /// CPU, GPU, SSD in °C.
     temp: [Option<f32>; 3],
 }
 
@@ -596,12 +596,13 @@ fn level_for(on_top: bool) -> window::Level {
 }
 
 /// The temperatures worth showing: name, the hwmon sensors that can provide it (first one present wins), gauge
-/// maximum, color. AMD laptops have k10temp and amdgpu; Intel ones have coretemp and no iGPU sensor, so a
+/// maximum, color. AMD laptops have k10temp and amdgpu; Intel ones have coretemp and, on some chips and kernels, an i915 or xe GPU sensor, so a
 /// temperature a laptop does not have is simply not shown.
 type Sensor = (&'static str, &'static str);
 const TEMPS: [(&str, &[Sensor], f32, Color); 3] = [
     ("CPU", &[("k10temp", "Tctl"), ("coretemp", "Package id 0")], 100.0, T_CPU),
-    ("iGPU", &[("amdgpu", "edge")], 100.0, T_IGPU),
+    // AMD, then Intel (i915 has no label file, so its sensor is named temp1; xe calls it pkg); neither exists on every chip
+    ("GPU", &[("amdgpu", "edge"), ("i915", "temp1"), ("xe", "pkg")], 100.0, T_IGPU),
     ("SSD", &[("nvme", "Composite")], 85.0, T_SSD),
 ];
 
@@ -2539,6 +2540,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(temps_now(&intel), [Some(61.0), None, Some(33.0)]);
+        let arc = Status {
+            temps: vec![t("coretemp", "Package id 0", 60.0), t("i915", "temp1", 48.0)],
+            ..Default::default()
+        };
+        assert_eq!(temps_now(&arc), [Some(60.0), Some(48.0), None]);
+        let xe = Status {
+            temps: vec![t("xe", "pkg", 52.0)],
+            ..Default::default()
+        };
+        assert_eq!(temps_now(&xe), [None, Some(52.0), None]);
         let amd = Status {
             temps: vec![t("k10temp", "Tctl", 50.0), t("amdgpu", "edge", 40.0), t("nvme", "Composite", 30.0)],
             ..Default::default()

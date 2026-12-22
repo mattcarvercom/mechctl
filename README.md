@@ -60,7 +60,7 @@ The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M 
 - **Power profile**: Power saver / Balanced / Performance, through power-profiles-daemon (so GNOME's quick settings stay in sync).
 - **Fan profile**: **Auto** (the firmware's own curve) or **Max** (both fans at 100 %, held by the EC). There is deliberately nothing in between, see below.
 - **Charge limit**: Off / 60 / 70 / 80 / 90 %. Holds the battery near the limit while on AC. On by default at 80 %.
-- **Real RPM** for both fans, read from the EC's tachometer registers, plus CPU / iGPU / SSD temperature, battery, and a history chart (2 to 15 minutes, your choice).
+- **Real RPM** for both fans, read from the EC's tachometer registers, plus CPU / GPU / SSD temperature (AMD and Intel sensors; a sensor your laptop lacks is left out), battery, and a history chart (2 to 15 minutes, your choice).
 - **Tray icon**: a rounded tile. The **letter is the fan profile** (A = Auto, M = Max; S/B/P/C are reserved for future profiles). The **power profile** is the
   tile colour (green / indigo / orange) **and** a one-to-three pip meter along the bottom, so it still reads without colour. Tooltip and menu
   show the full state and live RPM.

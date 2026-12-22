@@ -102,7 +102,7 @@ fn read_trim(p: &Path) -> Option<String> {
 
 /// hwmon devices worth reading. The others (acpitz, memory, Wi-Fi) are not shown
 /// anywhere, and acpitz reads go through the EC and cost interrupts.
-const WANTED_HWMON: [&str; 4] = ["k10temp", "coretemp", "amdgpu", "nvme"];
+const WANTED_HWMON: [&str; 6] = ["k10temp", "coretemp", "amdgpu", "i915", "xe", "nvme"];
 
 /// Read fans (hwmon, when a driver exposes them), temperatures and battery.
 /// Fan hwmon devices (e.g. the kernel `uniwill` driver) are always read.
