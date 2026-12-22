@@ -1,4 +1,4 @@
-use crate::charge::{Guard, Setting};
+use crate::charge::{self, Guard, Setting};
 use crate::ec::{AcpiCall, Ec};
 use crate::fan;
 use crate::power::Power;
@@ -242,7 +242,11 @@ pub fn run(socket: &Path, state_path: &Path) -> std::io::Result<()> {
     let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version")
         .ok()
         .map(|s| s.trim().to_string());
-    let guard = Guard::new(bios.as_deref(), saved.charge.filter(|c| c.validate().is_ok()).unwrap_or_default());
+    let mut guard = Guard::new(bios.as_deref(), saved.charge.filter(|c| c.validate().is_ok()).unwrap_or_default());
+    if let Some(p) = charge::find_threshold(Path::new("/sys")) {
+        eprintln!("mechctl: charge limit through the kernel driver ({})", p.display());
+        guard.use_kernel_threshold(p);
+    }
     if let Some(why) = guard.status().note {
         eprintln!("mechctl: {why}");
     }

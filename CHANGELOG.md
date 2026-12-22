@@ -11,6 +11,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ### Added
 
+- Charge limit through the kernel when it can: if the battery has the standard `charge_control_end_threshold` attribute (the mainline `uniwill-laptop` driver provides it on boards it binds to), mechctl writes the limit there and the firmware enforces it, with no BIOS check and no EC access. Otherwise the existing EC hold (BIOS N.1.10MRO18 only) is used, as before. Covered by unit tests on a fake sysfs; not yet tried on a laptop that has the attribute.
 - Power has a "?" explaining what Power saver, Balanced and Performance change; it also tells the CPU speed right now and the top speed the profile allows.
 - Temperatures also read Intel laptops (`coretemp` for the CPU); a sensor a laptop does not have (Intel GPUs report one only on some chips and kernels: i915 from 6.12, xe) is left out instead of shown empty.
 - The window remembers where you put it when mechgui runs as an X11 program (Always on top on a Wayland desktop), across hiding to the tray, switching between the full, mini and Settings windows, and restarts. A plain Wayland window cannot be placed by a program; the desktop chooses.

@@ -5,6 +5,11 @@
 //! percent of the limit, hold it at `0x04`; otherwise leave it at the normal
 //! `0x07`. Analysis: bios/EC-charge-limit-analysis.md in the mechrevo-wujie-14xa repo.
 //!
+//! A laptop whose kernel driver already offers the standard battery attribute
+//! `charge_control_end_threshold` (the mainline `uniwill-laptop` driver does where it binds) does not need any of
+//! that: the limit is written there, the firmware enforces it, and no BIOS has to be validated. That path is
+//! used whenever the attribute exists ([`find_threshold`], [`Guard::use_kernel_threshold`]).
+//!
 //! Safety rules carried over unchanged: only ever write `0x07c3` between `0x07`
 //! and `0x04`; refuse any other starting value; never act on an unvalidated BIOS;
 //! release on stop, suspend and error; give up after 5 consecutive errors.
@@ -12,6 +17,7 @@
 use crate::ec::Ec;
 use mech_core::ChargeStatus;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 pub const REG_STATE: u16 = 0x07c3;
 pub const REG_LIMIT: u16 = 0x07b9;
@@ -62,7 +68,24 @@ impl Setting {
     }
 }
 
+/// The kernel's own charge limit attribute of the main battery, if its driver provides one.
+pub fn find_threshold(sys: &Path) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(sys.join("class/power_supply"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs.into_iter()
+        .find(|d| {
+            std::fs::read_to_string(d.join("type")).is_ok_and(|t| t.trim() == "Battery") && d.join("charge_control_end_threshold").exists()
+        })
+        .map(|d| d.join("charge_control_end_threshold"))
+}
+
 pub struct Guard {
+    /// Set when the kernel enforces the limit itself (see [`find_threshold`]).
+    kernel: Option<PathBuf>,
     setting: Setting,
     unsupported: Option<String>,
     errors: u32,
@@ -84,6 +107,7 @@ impl Guard {
             None => Some("BIOS version unreadable; the charge limit is off".to_string()),
         };
         Guard {
+            kernel: None,
             setting,
             unsupported,
             errors: 0,
@@ -92,6 +116,31 @@ impl Guard {
             note: None,
             holding: false,
         }
+    }
+
+    /// Let the kernel driver enforce the limit through `path` (its `charge_control_end_threshold`).
+    /// The BIOS check does not apply: nothing here touches the EC.
+    pub fn use_kernel_threshold(&mut self, path: PathBuf) {
+        self.kernel = Some(path);
+        self.unsupported = None;
+    }
+
+    /// The threshold the kernel should hold for the current setting (100 = no limit).
+    fn kernel_wanted(&self) -> u8 {
+        if self.setting.enabled && self.setting.limit < 100 {
+            self.setting.limit
+        } else {
+            100
+        }
+    }
+
+    fn write_kernel(&self, path: &Path) -> Result<(), String> {
+        let want = self.kernel_wanted();
+        let cur = std::fs::read_to_string(path).ok().and_then(|t| t.trim().parse::<u8>().ok());
+        if cur != Some(want) {
+            std::fs::write(path, format!("{want}\n")).map_err(|e| format!("could not set the charge limit: {e}"))?;
+        }
+        Ok(())
     }
 
     pub fn setting(&self) -> Setting {
@@ -115,6 +164,9 @@ impl Guard {
     /// Put `0x07c3` back to normal, but only if it is currently HOLD (never touch an unknown value).
     pub fn release(&mut self, ec: &impl Ec) -> Result<(), String> {
         self.holding = false;
+        if self.kernel.is_some() {
+            return Ok(()); // the limit is the firmware's own; it stays across a stop of this program
+        }
         self.expect = None;
         let st = ec.read(REG_STATE).map_err(|e| e.to_string())?;
         if st == HOLD {
@@ -142,6 +194,9 @@ impl Guard {
         self.errors = 0;
         self.fault = None;
         self.note = None;
+        if let Some(path) = self.kernel.clone() {
+            return self.write_kernel(&path);
+        }
         if !s.enabled || s.limit >= 100 {
             self.release(ec)?;
         }
@@ -150,6 +205,17 @@ impl Guard {
 
     /// Run every few seconds with the current AC state and charge (`cap` < 0 = unreadable).
     pub fn tick(&mut self, ec: &impl Ec, ac: bool, cap: i32) {
+        if let Some(path) = self.kernel.clone() {
+            if self.fault.is_none() {
+                match self.write_kernel(&path) {
+                    Ok(()) => self.errors = 0,
+                    Err(e) => self.fail(ec, e),
+                }
+            }
+            // reported, not decided here: the firmware holds the battery at the threshold
+            self.holding = self.setting.enabled && self.setting.limit < 100 && ac && cap >= self.setting.limit as i32;
+            return;
+        }
         if self.unsupported.is_some() {
             return;
         }
@@ -217,6 +283,76 @@ impl Guard {
 mod tests {
     use super::*;
     use crate::fan::tests::MockEc;
+
+    fn fake_sys(tag: &str, with_threshold: bool) -> PathBuf {
+        let sys = std::env::temp_dir().join(format!("mechctl-charge-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        let bat = sys.join("class/power_supply/BAT0");
+        std::fs::create_dir_all(&bat).unwrap();
+        std::fs::write(bat.join("type"), "Battery\n").unwrap();
+        // an AC adapter next to it must never be picked
+        let ac = sys.join("class/power_supply/AC0");
+        std::fs::create_dir_all(&ac).unwrap();
+        std::fs::write(ac.join("type"), "Mains\n").unwrap();
+        if with_threshold {
+            std::fs::write(bat.join("charge_control_end_threshold"), "100\n").unwrap();
+        }
+        sys
+    }
+
+    #[test]
+    fn finds_the_kernel_threshold_only_on_a_battery_that_has_one() {
+        let sys = fake_sys("find", true);
+        let p = find_threshold(&sys).unwrap();
+        assert!(p.ends_with("BAT0/charge_control_end_threshold"));
+        let none = fake_sys("none", false);
+        assert!(find_threshold(&none).is_none());
+        let _ = std::fs::remove_dir_all(sys);
+        let _ = std::fs::remove_dir_all(none);
+    }
+
+    #[test]
+    fn the_kernel_threshold_is_written_without_touching_the_ec() {
+        let sys = fake_sys("write", true);
+        let path = find_threshold(&sys).unwrap();
+        let ec = MockEc::with(&[]); // any EC access would fail: no registers exist
+        // an unvalidated BIOS does not matter on this path
+        let mut g = Guard::new(Some("something else"), Setting { enabled: true, limit: 80 });
+        g.use_kernel_threshold(path.clone());
+        assert!(g.status().supported);
+        g.tick(&ec, true, 50);
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "80");
+        assert!(!g.status().holding, "below the limit");
+        g.tick(&ec, true, 81);
+        assert!(g.status().holding, "on AC at the limit the firmware is holding");
+        g.set(&ec, Setting { enabled: true, limit: 70 }).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "70");
+        g.set(&ec, Setting { enabled: false, limit: 70 }).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "100");
+        assert!(
+            g.set(&ec, Setting { enabled: true, limit: 30 }).is_err(),
+            "out of range still refused"
+        );
+        // the firmware's own limit stays when the program stops
+        g.set(&ec, Setting { enabled: true, limit: 80 }).unwrap();
+        g.release(&ec).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "80");
+        let _ = std::fs::remove_dir_all(sys);
+    }
+
+    #[test]
+    fn a_threshold_the_kernel_refuses_is_an_error_not_a_crash() {
+        let sys = fake_sys("refuse", true);
+        let path = find_threshold(&sys).unwrap();
+        let mut g = Guard::new(None, Setting::default());
+        g.use_kernel_threshold(path.clone());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap(); // writing to a directory fails
+        let ec = MockEc::with(&[]);
+        g.tick(&ec, true, 90);
+        assert!(g.status().note.is_some());
+        let _ = std::fs::remove_dir_all(sys);
+    }
 
     // The 12 cases of the old guard's test_decide.py.
     #[test]
