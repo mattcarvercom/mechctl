@@ -526,8 +526,20 @@ enum Message {
 
 const WINDOW_W: f32 = 560.0;
 const MINI_W: f32 = 440.0;
-/// Explanation behind the "?" next to Power.
-const POWER_TIP: &str = "How hard the laptop may push. It changes two things: the CPU's preference between speed and saving power, and the power limits the firmware applies (through AMD's platform driver).\n\nPower saver: cooler and quieter, and the CPU is held to a lower top speed (measured here: about 3.8 GHz instead of 5.0).\nBalanced: the everyday default.\nPerformance: the CPU favors speed and the firmware allows more sustained power, so more heat and fan noise.\n\nThe actual wattage limits are inside the BIOS and cannot be read on this laptop, so only the CPU speed is shown.";
+/// Explanation behind the "?" next to Power, with the live CPU speed.
+fn power_tip(cpu_khz: Option<(u32, u32)>) -> String {
+    let mut t = String::from(
+        "How hard the laptop may push. It changes the CPU's preference between speed and saving power and, where the laptop supports it, the power limits the firmware applies.\n\nPower saver: cooler and quieter, with a lower top CPU speed.\nBalanced: the everyday default.\nPerformance: the CPU favors speed and the firmware may allow more sustained power, so more heat and fan noise.\n\nThe wattage limits themselves are set by the BIOS and are not readable here.",
+    );
+    if let Some((cur, max)) = cpu_khz {
+        t.push_str(&format!(
+            "\n\nRight now: the fastest CPU core runs at {:.1} GHz, and the profile allows up to {:.1} GHz.",
+            cur as f32 / 1e6,
+            max as f32 / 1e6
+        ));
+    }
+    t
+}
 const MINI_H: f32 = 250.0;
 
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
@@ -539,8 +551,8 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
         Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
-            Setup::Ready => 743.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 882.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Ready => 718.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 857.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::NotInstalled => 322.0,
             other => {
                 let base = match other {
@@ -583,15 +595,23 @@ fn level_for(on_top: bool) -> window::Level {
     }
 }
 
-/// The three temperatures worth showing: name, hwmon source, sensor label, gauge maximum, color.
-const TEMPS: [(&str, &str, &str, f32, Color); 3] = [
-    ("CPU", "k10temp", "Tctl", 100.0, T_CPU),
-    ("iGPU", "amdgpu", "edge", 100.0, T_IGPU),
-    ("SSD", "nvme", "Composite", 85.0, T_SSD),
+/// The temperatures worth showing: name, the hwmon sensors that can provide it (first one present wins), gauge
+/// maximum, color. AMD laptops have k10temp and amdgpu; Intel ones have coretemp and no iGPU sensor, so a
+/// temperature a laptop does not have is simply not shown.
+type Sensor = (&'static str, &'static str);
+const TEMPS: [(&str, &[Sensor], f32, Color); 3] = [
+    ("CPU", &[("k10temp", "Tctl"), ("coretemp", "Package id 0")], 100.0, T_CPU),
+    ("iGPU", &[("amdgpu", "edge")], 100.0, T_IGPU),
+    ("SSD", &[("nvme", "Composite")], 85.0, T_SSD),
 ];
 
 fn temps_now(st: &Status) -> [Option<f32>; 3] {
-    TEMPS.map(|(_, src, label, _, _)| st.temps.iter().find(|t| t.source == src && t.label == label).map(|t| t.celsius))
+    TEMPS.map(|(_, sensors, _, _)| {
+        sensors
+            .iter()
+            .find_map(|(src, label)| st.temps.iter().find(|t| t.source == *src && t.label == *label))
+            .map(|t| t.celsius)
+    })
 }
 
 /// The fastest core's current clock and the top speed the kernel allows, in kHz (the Power profile moves the top).
@@ -1277,23 +1297,13 @@ impl App {
 
         // controls: one card, three rows
         if healthy {
+            let power_tip = power_tip(self.cpu_khz);
             let mut controls: Column<Message> = column![control_row_tip(
                 "Power",
-                Some(POWER_TIP),
+                Some(&power_tip),
                 self.choices(&st.power_profiles, st.power_profile.as_deref(), true)
             )]
             .spacing(10);
-            if let Some((cur, max)) = self.cpu_khz {
-                controls = controls.push(
-                    text(format!(
-                        "CPU speed: {:.1} GHz now, up to {:.1} GHz",
-                        cur as f32 / 1e6,
-                        max as f32 / 1e6
-                    ))
-                    .size(12)
-                    .color(MUTED),
-                );
-            }
             controls = controls.push(control_row_tip(
                 "Fans",
                 Some("Auto is the firmware's own fan curve. Max runs both fans at 100%."),
@@ -1371,7 +1381,9 @@ impl App {
         }
 
         // temperatures
-        c = c.push(card("Temperatures", temp_rows(st)));
+        if temps_now(st).iter().any(Option::is_some) {
+            c = c.push(card("Temperatures", temp_rows(st)));
+        }
 
         container(scrollable(c))
             .width(Length::Fill)
@@ -1657,8 +1669,11 @@ fn legend_compact<'a>() -> Element<'a, Message> {
 fn temp_rows<'a>(st: &Status) -> Element<'a, Message> {
     let now = temps_now(st);
     let mut r = row![].spacing(16);
-    for (k, (name, _, _, max, color)) in TEMPS.iter().enumerate() {
+    for (k, (name, _, max, color)) in TEMPS.iter().enumerate() {
         let v = now[k];
+        if v.is_none() {
+            continue; // this laptop has no such sensor
+        }
         let hot = v.is_some_and(|c| c > max - 12.0);
         let shown = v.map_or("–".to_string(), |c| format!("{c:.0} °C"));
         r = r.push(
@@ -2510,6 +2525,25 @@ mod tests {
         assert_eq!(back[0].temp, [Some(40.0), None, Some(31.0)]);
         assert!(load_history().is_empty(), "the file is used once");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn intel_and_amd_sensors_are_both_read() {
+        let t = |source: &str, label: &str, celsius: f32| mech_core::Temp {
+            source: source.into(),
+            label: label.into(),
+            celsius,
+        };
+        let intel = Status {
+            temps: vec![t("coretemp", "Package id 0", 61.0), t("nvme", "Composite", 33.0)],
+            ..Default::default()
+        };
+        assert_eq!(temps_now(&intel), [Some(61.0), None, Some(33.0)]);
+        let amd = Status {
+            temps: vec![t("k10temp", "Tctl", 50.0), t("amdgpu", "edge", 40.0), t("nvme", "Composite", 30.0)],
+            ..Default::default()
+        };
+        assert_eq!(temps_now(&amd), [Some(50.0), Some(40.0), Some(30.0)]);
     }
 
     #[test]

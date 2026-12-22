@@ -11,7 +11,8 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ### Added
 
-- Power has a "?" explaining what Power saver, Balanced and Performance change, and the Controls card shows the CPU speed now and the top speed the profile allows.
+- Power has a "?" explaining what Power saver, Balanced and Performance change; it also tells the CPU speed right now and the top speed the profile allows.
+- Temperatures also read Intel laptops (`coretemp` for the CPU); a sensor a laptop does not have (an Intel iGPU has none) is left out instead of shown empty.
 - The window remembers where you put it when mechgui runs as an X11 program (Always on top on a Wayland desktop), across hiding to the tray, switching between the full, mini and Settings windows, and restarts. A plain Wayland window cannot be placed by a program; the desktop chooses.
 - The history chart also draws the iGPU and SSD temperatures; the Temperatures card (and the mini window) shows all three as color-matched values with small gauges.
 - Mini window: just the history chart and the heat bars in a small frameless window (`--mini` to start in it): drag it from anywhere that is not a button; it has pin (always on top), full window and close buttons.
