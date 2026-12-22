@@ -1330,7 +1330,11 @@ impl App {
                             row![text("●").size(12).color(fan_color(i)), text(f.label.clone()).size(13)]
                                 .spacing(5)
                                 .align_y(Alignment::Center),
-                            row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End),
+                            container(
+                                row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End)
+                            )
+                            .width(Length::Fill)
+                            .align_x(Alignment::Center),
                             progress_bar(0.0..=100.0, duty)
                                 .length(Length::Fill)
                                 .girth(6)
