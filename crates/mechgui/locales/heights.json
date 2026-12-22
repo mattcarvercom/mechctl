@@ -14,7 +14,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 139
+    "update_card": 158
   },
   "da": {
     "about": 564,
@@ -31,7 +31,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "de": {
     "about": 580,
@@ -48,7 +48,7 @@
     "stopped": 284,
     "untested_main": 44,
     "untested_setup": 146,
-    "update_card": 122
+    "update_card": 158
   },
   "en": {
     "about": 546,
@@ -65,7 +65,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 141
   },
   "es": {
     "about": 580,
@@ -82,7 +82,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "fr": {
     "about": 598,
@@ -99,7 +99,7 @@
     "stopped": 284,
     "untested_main": 44,
     "untested_setup": 129,
-    "update_card": 140
+    "update_card": 158
   },
   "hu": {
     "about": 614,
@@ -116,7 +116,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "it": {
     "about": 580,
@@ -133,7 +133,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "ja": {
     "about": 562,
@@ -150,7 +150,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 139
+    "update_card": 158
   },
   "ko": {
     "about": 546,
@@ -167,7 +167,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 112,
-    "update_card": 122
+    "update_card": 141
   },
   "nb": {
     "about": 564,
@@ -184,7 +184,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "nl": {
     "about": 580,
@@ -201,7 +201,7 @@
     "stopped": 284,
     "untested_main": 44,
     "untested_setup": 129,
-    "update_card": 122
+    "update_card": 158
   },
   "pl": {
     "about": 614,
@@ -218,7 +218,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 140
+    "update_card": 158
   },
   "pt-BR": {
     "about": 564,
@@ -235,7 +235,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "pt-PT": {
     "about": 598,
@@ -252,7 +252,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "ru": {
     "about": 580,
@@ -269,7 +269,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 146,
-    "update_card": 122
+    "update_card": 158
   },
   "sv": {
     "about": 564,
@@ -286,7 +286,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 158
   },
   "tr": {
     "about": 580,
@@ -303,7 +303,7 @@
     "stopped": 268,
     "untested_main": 44,
     "untested_setup": 128,
-    "update_card": 122
+    "update_card": 141
   },
   "zh-CN": {
     "about": 546,
@@ -320,7 +320,7 @@
     "stopped": 250,
     "untested_main": 27,
     "untested_setup": 112,
-    "update_card": 122
+    "update_card": 141
   },
   "zh-TW": {
     "about": 546,
@@ -337,6 +337,6 @@
     "stopped": 250,
     "untested_main": 27,
     "untested_setup": 112,
-    "update_card": 122
+    "update_card": 141
   }
 }

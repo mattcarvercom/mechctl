@@ -465,6 +465,9 @@ struct App {
     mini: bool,
     settings: Settings,
     update: update::State,
+    /// What the window can do about an update on this system (None until looked up).
+    how: Option<update::Install>,
+    progress: Progress,
     /// A command to offer for copying next to `error`, when the window could not run it itself.
     error_cmd: Option<String>,
     /// The service's last log lines, shown while it is in the failed state.
@@ -492,6 +495,21 @@ enum Page {
     Main,
     About,
     Settings,
+}
+
+/// How far "Install update" has got.
+#[derive(Debug, Clone, PartialEq)]
+enum Progress {
+    Idle,
+    Downloading {
+        got: u64,
+        total: u64,
+    },
+    /// Past the checksum: the password dialog, then the installer.
+    Installing,
+    /// Installed; the version.
+    Done(String),
+    Failed(String),
 }
 
 #[derive(Debug, Clone)]
@@ -526,6 +544,13 @@ enum Message {
     UpdateTick,
     CheckUpdate,
     UpdateChecked(Result<update::Release, String>),
+    InstallDetected(update::Install),
+    InstallUpdate,
+    InstallProgress(u64, u64),
+    Downloaded(Result<update::Verified, String>),
+    /// `true` installed, `false` the password dialog was closed.
+    Installed(Result<bool, String>),
+    RestartNow,
     DismissUpdate,
     SetKeepInTray(bool),
     SetOnTop(bool),
@@ -564,6 +589,9 @@ const MINI_WARN: f32 = 40.0;
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
 /// Measured from captures of each screen (content bottom, logical px) plus 24 px of slack; the content still
 /// scrolls if a message ever makes it taller.
+/// Room kept under the update card's measured height: when this copy cannot update itself the card carries one more sentence.
+const UPDATE_CARD_SLACK: f32 = 20.0;
+
 /// The measured height of a screen in the language in use, or the English one.
 fn tuned(key: &str, english: f32) -> f32 {
     i18n::height(key).unwrap_or(english)
@@ -586,12 +614,20 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
             Setup::Ready => {
                 tuned("main_ready", 718.0)
                     + if untested { tuned("untested_main", 44.0) } else { 0.0 }
-                    + if update_card { tuned("update_card", 122.0) } else { 0.0 }
+                    + if update_card {
+                        tuned("update_card", 141.0) + UPDATE_CARD_SLACK
+                    } else {
+                        0.0
+                    }
             }
             Setup::Mismatch(_) => {
                 tuned("main_mismatch", 857.0)
                     + if untested { tuned("untested_main", 44.0) } else { 0.0 }
-                    + if update_card { tuned("update_card", 122.0) } else { 0.0 }
+                    + if update_card {
+                        tuned("update_card", 141.0) + UPDATE_CARD_SLACK
+                    } else {
+                        0.0
+                    }
             }
             Setup::NotInstalled => tuned("not_installed", 284.0),
             other => {
@@ -747,6 +783,59 @@ fn saved_position() -> Option<Point> {
     Settings::load().window_pos.map(|(x, y)| Point::new(x, y))
 }
 
+/// Download and check a release file on a worker thread, reporting progress as it goes.
+fn download_task(release: update::Release, asset: update::Asset) -> Task<Message> {
+    Task::stream(iced::stream::channel(
+        32,
+        async move |mut out: iced::futures::channel::mpsc::Sender<Message>| {
+            let (tx, mut rx) = mpsc::unbounded::<Message>();
+            std::thread::spawn(move || {
+                let progress_tx = tx.clone();
+                let mut last = 0u64;
+                let result = update::fetch_and_verify(&release, &asset, &mut |got, total| {
+                    // a report every 128 KiB is plenty for a progress bar
+                    if got - last >= 128 * 1024 || (total > 0 && got == total) {
+                        last = got;
+                        let _ = progress_tx.unbounded_send(Message::InstallProgress(got, total));
+                    }
+                });
+                let _ = tx.unbounded_send(Message::Downloaded(result));
+            });
+            while let Some(m) = rx.next().await {
+                let done = matches!(m, Message::Downloaded(_));
+                let _ = out.send(m).await;
+                if done {
+                    break;
+                }
+            }
+        },
+    ))
+}
+
+/// Ask for the password and run `mechctl self-update` as root on the checked download. `Ok(false)`: the dialog was
+/// closed or not authorised. The download folder is removed afterwards either way.
+fn run_installer(v: &update::Verified, method: update::Method) -> Result<bool, String> {
+    let out = backend::host_command("pkexec")
+        .arg(update::helper_path())
+        .args(["self-update", "--kind", method.arg(), "--file"])
+        .arg(&v.file)
+        .args(["--sha256", &v.sha256])
+        .output();
+    let _ = std::fs::remove_dir_all(&v.dir);
+    let out = out.map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(126) | Some(127) => Ok(false),
+        _ => {
+            let mut text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if text.is_empty() {
+                text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            }
+            Err(if text.is_empty() { t!("the installer failed") } else { text })
+        }
+    }
+}
+
 fn boot() -> (App, Task<Message>) {
     // developer switch: `--lang zh-CN` shows that language whatever the settings say (for screenshots)
     i18n::set(&arg_value("--lang").unwrap_or_else(|| Settings::load().language));
@@ -775,6 +864,19 @@ fn boot() -> (App, Task<Message>) {
         update: match arg_value("--demo-update") {
             Some(v) => update::State::Available(update::Release {
                 url: format!("https://github.com/{}/releases/tag/v{v}", update::REPO),
+                // the file names a real release has (nothing is ever fetched from a demo)
+                assets: [
+                    format!("mechctl-{v}-x86_64-linux.tar.gz"),
+                    format!("mechctl_{v}_amd64.deb"),
+                    format!("mechctl-{v}-1.x86_64.rpm"),
+                    update::SUMS.to_string(),
+                ]
+                .into_iter()
+                .map(|name| update::Asset {
+                    url: format!("https://github.com/{}/releases/download/v{v}/{name}", update::REPO),
+                    name,
+                })
+                .collect(),
                 version: v,
             }),
             None => update::State::Unknown,
@@ -790,6 +892,8 @@ fn boot() -> (App, Task<Message>) {
         demo: arg_value("--demo-setup").and_then(|n| demo_setup(&n)),
         size: iced::Size::new(0.0, 0.0),
         reserved_update: false,
+        how: None,
+        progress: Progress::Idle,
     };
     if arg_value("--demo-board").is_some() {
         app.untested = arg_value("--demo-board");
@@ -850,7 +954,34 @@ fn boot() -> (App, Task<Message>) {
         }
         _ => Task::none(),
     };
-    (app, Task::batch([task, App::fetch(), login, first_check, goto]))
+    // developer switch: `--demo-install idle|managed|unsupported|downloading|installing|done|failed` shows that state
+    // (with `--demo-update VERSION`) without installing anything
+    let demo_install = arg_value("--demo-install");
+    let detect = if demo_install.is_some() {
+        Task::none()
+    } else {
+        blocking(update::detect).map(Message::InstallDetected)
+    };
+    if let Some(d) = demo_install {
+        app.how = Some(match d.as_str() {
+            "managed" => update::Install::ManagedBy("pacman"),
+            "unsupported" => update::Install::Unsupported,
+            _ => update::Install::Update(update::Method::Tarball),
+        });
+        app.progress = match d.as_str() {
+            "downloading" => Progress::Downloading {
+                got: 4_200_000,
+                total: 10_600_000,
+            },
+            "installing" => Progress::Installing,
+            "done" => Progress::Done("9.9.9".into()),
+            "failed" => Progress::Failed(t!(
+                "The download does not match the checksum published with the release, so it was discarded."
+            )),
+            _ => Progress::Idle,
+        };
+    }
+    (app, Task::batch([task, App::fetch(), login, first_check, goto, detect]))
 }
 
 impl App {
@@ -944,6 +1075,110 @@ impl App {
             }
             _ => task,
         }
+    }
+
+    /// Can the window install `r` itself on this system?
+    fn installable(&self, r: &update::Release) -> bool {
+        match self.how {
+            Some(update::Install::Update(m)) => update::pick_asset(r, m).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The "Update available" card: the text, then the buttons, or the progress of the install, in a row of fixed
+    /// height so the card does not change size as it goes.
+    fn update_card<'a>(&self, r: &update::Release) -> Element<'a, Message> {
+        let installable = self.installable(r);
+        let (kind, color, message) = match &self.progress {
+            Progress::Done(v) => (Glyph::Info, TEXT, t!("Updated to {v}. Restart to use the new version.", v = v)),
+            Progress::Failed(e) => (Glyph::Error, WARM, e.clone()),
+            _ => {
+                let base = t!(
+                    "MechRevo Control {v} is available (this is {current}).",
+                    v = r.version,
+                    current = VERSION
+                );
+                let why = match self.how {
+                    Some(update::Install::ManagedBy(m)) => {
+                        Some(t!("This copy was installed by {manager}; update it with {manager}.", manager = m))
+                    }
+                    Some(update::Install::Unsupported) => Some(t!("This copy cannot update itself; open the release page to download it.")),
+                    Some(update::Install::Update(_)) if !installable => Some(t!("This release has no installer for this system.")),
+                    _ => None,
+                };
+                (Glyph::Info, TEXT, why.map_or(base.clone(), |w| format!("{base} {w}")))
+            }
+        };
+        let actions: Element<'a, Message> = match &self.progress {
+            Progress::Downloading { got, total } => {
+                let (frac, label) = if *total > 0 {
+                    let f = (*got as f32 / *total as f32).clamp(0.0, 1.0);
+                    (f, t!("Downloading... {pct}%", pct = (f * 100.0).round() as u32))
+                } else {
+                    (0.0, t!("Downloading..."))
+                };
+                row![
+                    progress_bar(0.0..=1.0, frac).length(Length::Fill).girth(6).style(bar_style(ACCENT)),
+                    text(label).size(13).color(MUTED),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into()
+            }
+            Progress::Installing => text(t!("Installing... a password dialog may appear first."))
+                .size(13)
+                .color(MUTED)
+                .into(),
+            Progress::Done(_) => primary_button(&t!("Restart now"), Some(Message::RestartNow)),
+            _ => {
+                let mut r2 = row![].spacing(8);
+                if installable {
+                    let label = if matches!(self.progress, Progress::Failed(_)) {
+                        t!("Try again")
+                    } else {
+                        t!("Install update")
+                    };
+                    r2 = r2.push(primary_button(&label, Some(Message::InstallUpdate)));
+                }
+                r2.push(plain_button(&t!("View release"), Message::OpenUrl(r.url.clone())))
+                    .push(plain_button(&t!("Not now"), Message::DismissUpdate))
+                    .into()
+            }
+        };
+        let title = if matches!(self.progress, Progress::Done(_)) {
+            t!("Update installed")
+        } else {
+            t!("Update available")
+        };
+        card_info(
+            &title,
+            &t!(
+                "The download is checked against the checksums published with the release before anything is installed. Installing asks for your password."
+            ),
+            column![
+                notice_text(kind, color, 13, message),
+                container(actions).height(Length::Fixed(36.0)).align_y(Alignment::Center),
+            ]
+            .spacing(10)
+            .into(),
+        )
+    }
+
+    /// "Install update": download the release's file for this system, check it against the release's checksum
+    /// list, then (next step, `Downloaded`) hand it to the installer.
+    fn begin_install(&mut self) -> Task<Message> {
+        if !matches!(self.progress, Progress::Idle | Progress::Failed(_)) {
+            return Task::none();
+        }
+        let (update::State::Available(r), Some(update::Install::Update(method))) = (&self.update, self.how) else {
+            return Task::none();
+        };
+        let Some(asset) = update::pick_asset(r, method).cloned() else {
+            self.progress = Progress::Failed(t!("This release has no installer for this system."));
+            return Task::none();
+        };
+        self.progress = Progress::Downloading { got: 0, total: 0 };
+        download_task(r.clone(), asset)
     }
 
     fn start_update_check(&mut self) -> Task<Message> {
@@ -1121,6 +1356,58 @@ impl App {
                     Ok(_) => update::State::UpToDate,
                     Err(e) => update::State::Failed(e),
                 };
+                Task::none()
+            }
+            Message::InstallDetected(how) => {
+                self.how = Some(how);
+                Task::none()
+            }
+            Message::InstallUpdate => self.begin_install(),
+            Message::InstallProgress(got, total) => {
+                if matches!(self.progress, Progress::Downloading { .. }) {
+                    self.progress = Progress::Downloading { got, total };
+                }
+                Task::none()
+            }
+            Message::Downloaded(Err(e)) => {
+                self.progress = Progress::Failed(e);
+                Task::none()
+            }
+            Message::Downloaded(Ok(v)) => {
+                let Some(update::Install::Update(method)) = self.how else {
+                    self.progress = Progress::Failed(t!("This copy cannot update itself."));
+                    return Task::none();
+                };
+                self.progress = Progress::Installing;
+                blocking(move || run_installer(&v, method)).map(Message::Installed)
+            }
+            Message::Installed(Ok(true)) => {
+                if let update::State::Available(r) = &self.update {
+                    self.progress = Progress::Done(r.version.clone());
+                }
+                Task::none()
+            }
+            // the password dialog was closed: nothing was changed
+            Message::Installed(Ok(false)) => {
+                self.progress = Progress::Idle;
+                Task::none()
+            }
+            Message::Installed(Err(e)) => {
+                self.progress = Progress::Failed(t!("Could not install the update: {error}", error = e));
+                Task::none()
+            }
+            Message::RestartNow => {
+                self.remember_position();
+                save_history(&self.history);
+                if let Some(h) = self.tray.take() {
+                    h.shutdown().wait();
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                let mut extra: Vec<&str> = Vec::new();
+                if self.mini {
+                    extra.push("--mini");
+                }
+                backend::restart_same(self.window.is_some(), &extra);
                 Task::none()
             }
             Message::DismissUpdate => {
@@ -1334,7 +1621,7 @@ impl App {
             c = c.push(error_row(e, self.error_cmd.as_deref()));
         }
         if let Some(r) = self.update_offer() {
-            c = c.push(update_card(r));
+            c = c.push(self.update_card(r));
         }
         for w in &st.warnings {
             c = c.push(notice_text(Glyph::Warn, AMBER, 13, w));
@@ -1564,6 +1851,17 @@ impl App {
             update::State::Available(r) => format!("{}{checked}", t!("Version {v} is available.", v = r.version)),
             update::State::Failed(e) => e.clone(),
         };
+        // an install in progress (or finished) says so instead
+        let status = match &self.progress {
+            Progress::Downloading { got, total } if *total > 0 => {
+                t!("Downloading... {pct}%", pct = (*got as f32 * 100.0 / *total as f32).round() as u32)
+            }
+            Progress::Downloading { .. } => t!("Downloading..."),
+            Progress::Installing => t!("Installing... a password dialog may appear first."),
+            Progress::Done(v) => t!("Updated to {v}. Restart to use the new version.", v = v),
+            Progress::Failed(e) => e.clone(),
+            Progress::Idle => status,
+        };
         let mut actions = row![if checking {
             primary_button(&t!("Checking..."), None)
         } else {
@@ -1571,7 +1869,16 @@ impl App {
         }]
         .spacing(8);
         if let update::State::Available(r) = &self.update {
-            actions = actions.push(primary_button(&t!("View release"), Some(Message::OpenUrl(r.url.clone()))));
+            match &self.progress {
+                Progress::Done(_) => actions = actions.push(primary_button(&t!("Restart now"), Some(Message::RestartNow))),
+                Progress::Downloading { .. } | Progress::Installing => {}
+                _ => {
+                    if self.installable(r) {
+                        actions = actions.push(primary_button(&t!("Install update"), Some(Message::InstallUpdate)));
+                    }
+                    actions = actions.push(plain_button(&t!("View release"), Message::OpenUrl(r.url.clone())));
+                }
+            }
         }
         let updates = card_info(
             &t!("Updates"),
@@ -1752,31 +2059,6 @@ fn error_row<'a>(e: &str, cmd: Option<&str>) -> Element<'a, Message> {
         r = r.push(small_button(&t!("Copy command"), Message::Copy(c.to_string())));
     }
     r.into()
-}
-
-fn update_card<'a>(r: &update::Release) -> Element<'a, Message> {
-    card(
-        &t!("Update available"),
-        column![
-            notice_text(
-                Glyph::Info,
-                TEXT,
-                13,
-                t!(
-                    "MechRevo Control {v} is available (this is {current}).",
-                    v = r.version,
-                    current = VERSION
-                )
-            ),
-            row![
-                primary_button(&t!("View release"), Some(Message::OpenUrl(r.url.clone()))),
-                plain_button(&t!("Not now"), Message::DismissUpdate),
-            ]
-            .spacing(8),
-        ]
-        .spacing(10)
-        .into(),
-    )
 }
 
 /// "5 min ago" style text for a Unix time.

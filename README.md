@@ -83,9 +83,26 @@ Pick one. All of them put the daemon, the tray, the launcher entry and the icons
 | **Fedora / openSUSE** | download `mechctl-<ver>-1.x86_64.rpm`, then `sudo dnf install ./mechctl-<ver>-1.x86_64.rpm` | download the newer `.rpm` and install it the same way |
 | **Any distro, tarball** | unpack `mechctl-<ver>-x86_64-linux.tar.gz`, then `packaging/install.sh` (installs under `/usr/local`) | repeat with the new tarball |
 
-Release assets are listed in `SHA256SUMS`. A `.deb` or `.rpm` downloaded by hand does not update itself: there is no apt or dnf repository yet, so the
-AUR is the only route that updates through the package manager. The tray and window flag a daemon whose version differs from theirs (after an update,
-`sudo systemctl restart mechctl`, or log out and in for the tray).
+Release assets are listed in `SHA256SUMS`. There is no apt or dnf repository yet, so a package installed by hand does not update through the package manager;
+the AUR is the only route that does. The window can update itself instead (next section). It flags a daemon whose version differs from its own (after a manual
+update, `sudo systemctl restart mechctl`, or log out and in for the tray).
+
+### Updating from the window
+
+When the update check finds a newer release, the "Update available" card (and Settings → Updates) has an **Install update** button. It:
+
+1. downloads the release file that fits how this copy was installed: the tarball for an install under `/usr/local`, the `.deb` for a dpkg-owned install, the
+   `.rpm` for an rpm-owned install with dnf. Only `https://github.com/mattcarvercom/mechctl/releases/download/...` is ever fetched, with a size limit;
+2. downloads the release's `SHA256SUMS` and **refuses and deletes the file unless its SHA-256 is the one listed** for it;
+3. asks for your password (the system's own dialog, through pkexec) and runs `mechctl self-update` as root, which copies the file into a folder only root can use
+   *while hashing it*, checks the hash again, and installs from that copy, so what is installed is exactly what was checked. For the tarball it runs the same
+   `packaging/install.sh` with `--system-only`; for `.deb` and `.rpm` it uses `apt-get` (or `dpkg`) and `dnf`. No signature or integrity check of the package
+   manager is switched off;
+4. offers **Restart now** to start the new version (the chart history is kept).
+
+A copy installed by pacman (the AUR) or by an rpm system without dnf is left to its package manager, and the card says so. **What the checksum does and does not
+prove:** it comes from the same GitHub release as the file, so it catches a damaged or truncated download and a mismatched mirror, but not a release that is itself
+replaced by someone with write access to the repository. Release signing (a key whose public half is built into the program) would close that; it is not done yet.
 
 The packages **only enable the service when the DMI board name is `WUJIE Series-X4HP4NAL`** (the one tested machine), and say so otherwise; the Arch packages never enable it
 automatically (`sudo systemctl enable --now mechctl`, `systemctl --global enable mechgui`). Removing the package stops the daemon, and its stop hook hands the

@@ -48,8 +48,7 @@ pub fn needs_restart(on_top: bool) -> bool {
 
 /// Replace this process with a copy that runs as an X11 program. Only returns on failure.
 fn exec_x11(args: &[String]) -> std::io::Error {
-    let exe = std::env::current_exe().unwrap_or_else(|_| "mechgui".into());
-    let mut c = Command::new(exe);
+    let mut c = Command::new(program_path());
     c.args(args);
     if let Some(w) = set("WAYLAND_DISPLAY") {
         c.env(SAVED_WAYLAND, w);
@@ -72,10 +71,29 @@ pub fn restart_for(on_top: bool, show_window: bool, extra: &[&str]) {
     if !needs_restart(on_top) {
         return;
     }
+    free_instance_socket();
+    let args = restart_args(show_window, extra);
+    eprintln!("mechgui: restarting for always-on-top: {}", exec_x11(&args));
+}
+
+/// Where this program is on disk. A file that was replaced while running shows up as `... (deleted)`; that suffix
+/// is dropped, so the path names the new file.
+pub fn program_path() -> std::path::PathBuf {
+    let p = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/mechgui"));
+    let s = p.to_string_lossy();
+    std::path::PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s).to_string())
+}
+
+/// The new copy must be able to take over the one-instance socket.
+fn free_instance_socket() {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        // the new copy must be able to take over the one-instance socket
         let _ = std::fs::remove_file(std::path::Path::new(&dir).join("mechgui.sock"));
     }
+}
+
+/// The arguments this program was started with, minus the ones a restart replaces: `--tray` goes when a window is
+/// open (the restarted copy shows it), and the page and mini flags are given again in `extra`.
+fn restart_args(show_window: bool, extra: &[&str]) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -90,7 +108,14 @@ pub fn restart_for(on_top: bool, show_window: bool, extra: &[&str]) {
         }
     }
     args.extend(extra.iter().map(|s| s.to_string()));
-    eprintln!("mechgui: restarting for always-on-top: {}", exec_x11(&args));
+    args
+}
+
+/// Start the program again from its (possibly just updated) file, same environment. Only returns on failure.
+pub fn restart_same(show_window: bool, extra: &[&str]) {
+    free_instance_socket();
+    let args = restart_args(show_window, extra);
+    eprintln!("mechgui: restarting: {}", Command::new(program_path()).args(&args).exec());
 }
 
 /// A helper program (browser, polkit, notifications) belongs to the real desktop, not to our X11 detour.

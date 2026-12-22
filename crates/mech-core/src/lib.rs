@@ -96,6 +96,8 @@ pub struct Response {
     pub status: Option<Status>,
 }
 
+pub mod hash;
+
 fn read_trim(p: &Path) -> Option<String> {
     fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }

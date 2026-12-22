@@ -14,3 +14,6 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 signal-hook = "0.4.6"
 zbus = "5.15"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -3,6 +3,7 @@ mod daemon;
 mod ec;
 mod fan;
 mod power;
+mod selfupdate;
 
 use clap::{Parser, Subcommand};
 use mech_core::{Request, SOCKET_PATH, Status, read_status, set_profile, status_any};
@@ -39,6 +40,16 @@ enum Cmd {
     /// Release the charge-limit hold on the EC right now (needs root, no daemon).
     /// Run by the unit's ExecStopPost and the suspend hook.
     ChargeRestore,
+    /// Install a downloaded release (root; the window runs this through pkexec). The file is copied somewhere only
+    /// root can reach and installed only if its SHA-256 is the one given.
+    SelfUpdate {
+        #[arg(long, value_enum)]
+        kind: selfupdate::Kind,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        sha256: String,
+    },
     /// Run the daemon (root).
     Daemon {
         #[arg(long, default_value = daemon::STATE_FILE)]
@@ -86,6 +97,7 @@ fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let sock = cli.socket.as_path();
     match cli.cmd {
+        Cmd::SelfUpdate { kind, file, sha256 } => selfupdate::run_update(kind, &file, &sha256).map(|()| println!("mechctl: installed")),
         Cmd::Daemon { state } => daemon::run(sock, &state).map_err(|e| e.to_string()),
         Cmd::FanAuto => {
             fan::set_full(&ec::AcpiCall::default(), false).map_err(|e| e.to_string())?;

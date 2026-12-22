@@ -7,7 +7,8 @@ content. Needs Pillow (`pip install pillow`, or any python that has it), a built
 (or pass the binary), and a display (it opens real windows for a few seconds each; run it when you are not using
 the screen).
 
-  scripts/measure-heights.py [--bin PATH] [LANG ...]      (default: every language that has a locales/<lang>.json)
+  scripts/measure-heights.py [--bin PATH] [--only update] [LANG ...]
+      (default: every language that has a locales/<lang>.json; `--only update` measures just the update card, much faster)
 """
 import json, pathlib, subprocess, sys, tempfile
 from PIL import Image
@@ -60,6 +61,11 @@ def main():
         i = args.index("--bin")
         binary = pathlib.Path(args[i + 1])
         del args[i:i + 2]
+    only = None
+    if "--only" in args:
+        i = args.index("--only")
+        only = args[i + 1]
+        del args[i:i + 2]
     langs = args or [f.stem for f in sorted(LOC.glob("*.json")) if f.stem not in ("template", "heights")]
     out_path = LOC / "heights.json"
     out = json.loads(out_path.read_text()) if out_path.exists() else {}
@@ -67,6 +73,8 @@ def main():
     for lang in langs:
         res = {}
         for key, (flags, width) in SCREENS.items():
+            if only == "update" and key not in ("main_ready", "main_ready_update"):
+                continue
             png = tmp / f"{lang}-{key}.png"
             subprocess.run(
                 [str(binary), "--screenshot", str(png), "--shot-delay", "3", "--shot-pad", "240", "--lang", lang, *flags],
@@ -77,6 +85,10 @@ def main():
             mini = key.startswith("mini")
             res[key] = content_bottom(png, width, border=mini)
         r = lambda v: round(v + 0.499)  # round up
+        if only == "update":
+            out.setdefault(lang, {})["update_card"] = r(res["main_ready_update"] - res["main_ready"])
+            print(lang, "update_card", out[lang]["update_card"])
+            continue
         h = {
             "main_ready": r(res["main_ready"]),
             "main_mismatch": r(res["main_mismatch"]),
