@@ -80,6 +80,20 @@ fn root_style(_: &Theme) -> container::Style {
     }
 }
 
+/// The frameless mini window: the page background with a hairline edge so it reads against whatever is behind it.
+fn mini_style(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG.into()),
+        text_color: Some(TEXT),
+        border: Border {
+            color: LINE,
+            width: 1.0,
+            radius: RADIUS.into(),
+        },
+        ..Default::default()
+    }
+}
+
 fn seg_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let (bg, fg, edge) = match (selected, status) {
@@ -465,6 +479,9 @@ enum Message {
     LoginSet(Result<(), String>),
     ShowPage(Page),
     ToggleMini,
+    /// Press on the frameless mini window: let the compositor move it.
+    DragWindow,
+    CloseWindow,
     SetRange(u32),
     SetUpdateCheck(UpdateCheck),
     /// Hourly: check for a release if the chosen interval has passed.
@@ -514,7 +531,7 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
     (h + PAD).max(260.0)
 }
 
-fn window_settings(size: iced::Size, on_top: bool) -> window::Settings {
+fn window_settings(size: iced::Size, on_top: bool, frameless: bool) -> window::Settings {
     let icon = window::icon::from_rgba(icon::render_app(64), 64, 64).ok();
     window::Settings {
         icon,
@@ -527,6 +544,7 @@ fn window_settings(size: iced::Size, on_top: bool) -> window::Settings {
         size,
         min_size: Some(iced::Size::new(320.0, 200.0)),
         level: level_for(on_top),
+        decorations: !frameless,
         ..Default::default()
     }
 }
@@ -602,7 +620,7 @@ fn boot() -> (App, Task<Message>) {
     let task = if tray_only {
         Task::none()
     } else {
-        let (id, t) = window::open(window_settings(app.size, app.settings.always_on_top));
+        let (id, t) = window::open(window_settings(app.size, app.settings.always_on_top, app.mini));
         app.window = Some(id);
         let open = t.map(|_| Message::Opened);
         if arg_value("--screenshot").is_some() {
@@ -790,7 +808,7 @@ impl App {
             Message::Tray(Event::Open) => match self.window {
                 Some(id) => window::gain_focus(id),
                 None => {
-                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top));
+                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                     self.window = Some(id);
                     t.map(|_| Message::Opened)
                 }
@@ -802,7 +820,7 @@ impl App {
                     window::close(id)
                 }
                 None => {
-                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top));
+                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                     self.window = Some(id);
                     t.map(|_| Message::Opened)
                 }
@@ -831,8 +849,20 @@ impl App {
             Message::ToggleMini => {
                 self.mini = !self.mini;
                 self.page = Page::Main;
-                Task::none()
+                // the mini window has no frame (like a media player's); the full one gets it back
+                match self.window {
+                    Some(id) => window::toggle_decorations(id),
+                    None => Task::none(),
+                }
             }
+            Message::DragWindow => match self.window {
+                Some(id) => window::drag(id),
+                None => Task::none(),
+            },
+            Message::CloseWindow => match self.window {
+                Some(id) => window::close(id),
+                None => Task::none(),
+            },
             Message::SetRange(secs) => {
                 self.settings.chart_range_secs = secs;
                 self.settings.save();
@@ -903,7 +933,7 @@ impl App {
                 match self.window {
                     Some(id) => window::gain_focus(id),
                     None => {
-                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top));
+                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini));
                         self.window = Some(id);
                         t.map(|_| Message::Opened)
                     }
@@ -1158,6 +1188,7 @@ impl App {
                 row![
                     icon_button(Glyph::Pin, "Keep on top", Message::SetOnTop(!on_top), on_top),
                     icon_button(Glyph::Expand, "Full window", Message::ToggleMini, false),
+                    icon_button(Glyph::Close, "Close", Message::CloseWindow, false),
                 ]
                 .spacing(8)
             )
@@ -1182,7 +1213,10 @@ impl App {
                     .color(AMBER),
             );
         }
-        container(c).width(Length::Fill).height(Length::Fill).style(root_style).into()
+        // no title bar here, so any press that is not on a button drags the window
+        iced::widget::mouse_area(container(c).width(Length::Fill).height(Length::Fill).style(mini_style))
+            .on_press(Message::DragWindow)
+            .into()
     }
 
     fn settings_view(&self) -> Element<'_, Message> {
@@ -1463,6 +1497,7 @@ enum Glyph {
     /// back to the full window
     Expand,
     Pin,
+    Close,
 }
 
 struct GlyphDraw {
@@ -1527,6 +1562,11 @@ impl<Msg> canvas::Program<Msg> for GlyphDraw {
                     &Path::rectangle(Point::new(x0 + i, y0 + i), iced::Size::new(x1 - x0 - 2.0 * i, y1 - y0 - 2.0 * i)),
                     line,
                 );
+            }
+            Glyph::Close => {
+                let d = r * 0.5;
+                f.stroke(&Path::line(Point::new(c.x - d, c.y - d), Point::new(c.x + d, c.y + d)), line);
+                f.stroke(&Path::line(Point::new(c.x - d, c.y + d), Point::new(c.x + d, c.y - d)), line);
             }
             Glyph::Pin => {
                 f.fill(&Path::circle(Point::new(c.x, c.y - r * 0.28), r * 0.4), self.color);

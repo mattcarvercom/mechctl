@@ -10,7 +10,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 ## [Unreleased]
 
 ### Added
-- Mini window: just the history chart and the heat bars in a small window (`--mini` to start in it); its pin button sets always-on-top.
+- Mini window: just the history chart and the heat bars in a small frameless window (`--mini` to start in it): drag it from anywhere that is not a button; it has pin (always on top), full window and close buttons.
 - Settings page: update-check frequency (never, daily, weekly, monthly) with "Check now", closing the window keeps the app in the tray or quits,
   always on top, tray at login. Stored per user in `~/.config/mechgui/settings.json`.
 - Update check against GitHub's public "latest release" page (`mattcarvercom/mechctl`); shows an "Update available" card with a link to the release.
