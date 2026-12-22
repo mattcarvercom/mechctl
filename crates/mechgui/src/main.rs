@@ -454,25 +454,25 @@ enum Message {
 const WINDOW_W: f32 = 560.0;
 
 /// Window height that fits the content of each screen, so a short screen is not a short card in a tall empty window.
-/// Measured from captures of each screen (content bottom, logical px) plus 16 px of padding; the content still
+/// Measured from captures of each screen (content bottom, logical px) plus 24 px of slack; the content still
 /// scrolls if a message ever makes it taller.
 fn height_for(setup: &Setup, about: bool, login: bool, untested: bool) -> f32 {
-    const PAD: f32 = 16.0;
+    const PAD: f32 = 24.0;
     let h = if about {
         // About, with the Startup card when the tray has a unit to toggle
         564.0 + if login { 121.0 } else { 0.0 }
     } else {
         match setup {
-            Setup::Ready => 876.0 + if untested { 43.0 } else { 0.0 },
-            Setup::Mismatch(_) => 1014.0 + if untested { 43.0 } else { 0.0 },
-            Setup::NotInstalled => 382.0,
+            Setup::Ready => 835.0 + if untested { 43.0 } else { 0.0 },
+            Setup::Mismatch(_) => 973.0 + if untested { 43.0 } else { 0.0 },
+            Setup::NotInstalled => 341.0,
             other => {
                 let base = match other {
-                    Setup::Starting => 348.0,
-                    Setup::NeedsModule => 419.0,
-                    _ => 366.0, // stopped, failed
+                    Setup::Starting => 307.0,
+                    Setup::NeedsModule => 378.0,
+                    _ => 324.0, // stopped, failed
                 };
-                base + if untested { 128.0 } else { 0.0 }
+                base + if untested { 129.0 } else { 0.0 }
             }
         }
     };
@@ -798,7 +798,8 @@ impl App {
             .unwrap_or_default();
         c = c.push(
             row![
-                column![text(APP_NAME).font(BOLD).size(22), text(APP_EXPANDED).size(13).color(MUTED)].spacing(2),
+                // the window title already says MechRevo Control: spell it out once here, small
+                text(APP_EXPANDED).size(13).color(MUTED),
                 container(text(batt).size(13).color(MUTED))
                     .width(Length::Fill)
                     .align_x(Alignment::End),
@@ -942,8 +943,8 @@ impl App {
         c = c.push(
             row![
                 text(match daemon_mismatch(st.version.as_deref()) {
-                    None => format!("{APP_NAME} {VERSION}"),
-                    Some(m) => format!("{APP_NAME} {VERSION}  ({m})"),
+                    None => format!("Version {VERSION}"),
+                    Some(m) => format!("Version {VERSION}  ({m})"),
                 })
                 .size(12)
                 .color(MUTED),

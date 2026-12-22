@@ -19,6 +19,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - Developer flags `--demo-setup STATE` and `--demo-board NAME` render those screens for screenshots without touching the system.
 
 ### Changed
+- Main window no longer repeats the name: the window title says MechRevo Control, the header spells out "Mechanical Revolution Control" once in small text, and the footer shows only the version.
 - Each screen opens at the height its content needs (the setup screens, About and the main window no longer share one tall window) and resizes when
   the content changes; the minimum height is lower.
 - Tray: a click (Activate) and a middle click now show or hide the window. GNOME's AppIndicator extension never delivers a single left click as
