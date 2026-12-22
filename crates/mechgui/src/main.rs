@@ -526,8 +526,8 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
         Page::About => 546.0 + if matches!(setup, Setup::Ready) { 0.0 } else { 25.0 },
         Page::Settings => 401.0 + if login { 44.0 } else { 0.0 },
         Page::Main => match setup {
-            Setup::Ready => 769.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
-            Setup::Mismatch(_) => 908.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Ready => 779.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
+            Setup::Mismatch(_) => 918.0 + if untested { 44.0 } else { 0.0 } + if update_card { 122.0 } else { 0.0 },
             Setup::NotInstalled => 322.0,
             other => {
                 let base = match other {
@@ -1080,7 +1080,6 @@ impl App {
                 container(text(batt).size(13).color(MUTED))
                     .width(Length::Fill)
                     .align_x(Alignment::End),
-                icon_button(Glyph::Mini, "Mini window", Message::ToggleMini, false),
                 icon_button(Glyph::Gear, "Settings", Message::ShowPage(Page::Settings), false),
                 icon_button(Glyph::Help, "About", Message::ShowPage(Page::About), false),
             ]
@@ -1182,7 +1181,24 @@ impl App {
             c = c.push(card_with(
                 "History",
                 self.range_buttons(),
-                column![chart, legend()].spacing(4).into(),
+                column![
+                    chart,
+                    row![
+                        legend(),
+                        container(icon_button_at(
+                            Glyph::Mini,
+                            "Mini window",
+                            Message::ToggleMini,
+                            false,
+                            iced::widget::tooltip::Position::Left
+                        ))
+                        .width(Length::Fill)
+                        .align_x(Alignment::End),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(4)
+                .into(),
             ));
         }
 
@@ -1629,6 +1645,16 @@ fn round_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
 }
 
 fn icon_button<'a>(kind: Glyph, tip: &'static str, msg: Message, active: bool) -> Element<'a, Message> {
+    icon_button_at(kind, tip, msg, active, iced::widget::tooltip::Position::Bottom)
+}
+
+fn icon_button_at<'a>(
+    kind: Glyph,
+    tip: &'static str,
+    msg: Message,
+    active: bool,
+    at: iced::widget::tooltip::Position,
+) -> Element<'a, Message> {
     let color = if active { ACCENT_HI } else { MUTED };
     let b = button(
         canvas(GlyphDraw { kind, color })
@@ -1638,13 +1664,9 @@ fn icon_button<'a>(kind: Glyph, tip: &'static str, msg: Message, active: bool) -
     .padding(5)
     .style(round_style(active))
     .on_press(msg);
-    iced::widget::tooltip(
-        b,
-        container(text(tip).size(12)).padding([3, 8]).style(card_style),
-        iced::widget::tooltip::Position::Bottom,
-    )
-    .gap(6)
-    .into()
+    iced::widget::tooltip(b, container(text(tip).size(12)).padding([3, 8]).style(card_style), at)
+        .gap(6)
+        .into()
 }
 
 /// Seconds-ago positions of the vertical grid lines for a chart showing `range` seconds.

@@ -33,6 +33,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
   that size. The tray-at-login state and the service log are read before a window opens, so a page no longer changes size right after it appears.
 
 ### Changed
+- The mini-window button moved from the header to the bottom right of the History card, next to the chart it shows.
 - Main window: the notes under the controls moved behind "?" icons next to Fans and Charge limit. The charge note now says that above the limit and plugged in the laptop runs from the charger and the battery is not drained (it only comes down when you unplug).
 - Settings: the long explanations moved behind small round "?" icons next to each label (hover to read), so the page shows just the controls.
 - The main window no longer shows the version at the bottom (it is on the About page). Escape goes back from About and Settings. The tray menu has Settings.
