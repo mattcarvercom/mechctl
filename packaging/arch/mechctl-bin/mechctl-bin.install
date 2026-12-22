@@ -1,6 +1,6 @@
 post_install() {
   echo ':: mechctl is not enabled automatically (Arch convention, and it writes EC registers, so only enable it on the tested board).'
-  echo '   Tested: Mechrevo Wujie 14XA, board X4HP4NAL, BIOS N.1.10MRO18.'
+  echo '   Tested: Mechrevo Wujie 14XA, board WUJIE Series-X4HP4NAL, BIOS N.1.10MRO18.'
   echo '   Enable the daemon:  sudo systemctl enable --now mechctl'
   echo '   Tray at login:      systemctl --global enable mechgui   (then log in again, or: systemctl --user start mechgui)'
   echo '   The acpi_call kernel module loads at boot from /usr/lib/modules-load.d/mechctl.conf; load it now with: sudo modprobe acpi_call'

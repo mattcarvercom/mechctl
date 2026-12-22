@@ -4,8 +4,8 @@
 set -e
 systemctl daemon-reload >/dev/null 2>&1 || true
 board=$(cat /sys/class/dmi/id/board_name 2>/dev/null || true)
-if [ "$board" != "X4HP4NAL" ]; then
-    echo "mechctl: board '$board' is not the tested one (X4HP4NAL); the service was NOT enabled." >&2
+if [ "$board" != "WUJIE Series-X4HP4NAL" ]; then
+    echo "mechctl: board '$board' is not the tested one (WUJIE Series-X4HP4NAL); the service was NOT enabled." >&2
     echo "mechctl: to try it anyway: systemctl enable --now mechctl && systemctl --global enable mechgui" >&2
     exit 0
 fi

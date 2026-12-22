@@ -12,7 +12,7 @@ Built for and tested on one machine:
 
 | | |
 |---|---|
-| Model | Mechrevo **Wujie 14XA**, the AMD variant of the Wujie 14X (firmware identifies it as `WUJIE Series`, board `X4HP4NAL`) |
+| Model | Mechrevo **Wujie 14XA**, the AMD variant of the Wujie 14X (firmware identifies it as `WUJIE Series`, DMI board name `WUJIE Series-X4HP4NAL`) |
 | Processor | **AMD Ryzen 7 H 255** with Radeon 780M graphics (8 cores / 16 threads) |
 | BIOS / EC | N.1.10MRO18 |
 | System | CachyOS (Arch), GNOME on Wayland, kernel 7.3 |
@@ -23,6 +23,13 @@ logic is only enabled on the BIOS above (see Safety).
 
 <p align="center">
   <img src="docs/img/window.png" alt="MechRevo Control window: power, fan and charge-limit controls, live RPM for both fans, a two-minute history and temperatures" width="420">
+</p>
+
+If the background service is missing, stopped, failed, a different version, or lacks its kernel module, the window says which in plain words and offers a
+button to fix it (through the desktop's password dialog), instead of showing empty values. The About page has a switch for starting the tray at login.
+
+<p align="center">
+  <img src="docs/img/setup.png" alt="The window when the background service is not running: an explanation and a Turn it on button" width="360">
 </p>
 
 The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M = Max; S, B, P and C are reserved for future profiles), and the
@@ -70,7 +77,7 @@ Release assets are listed in `SHA256SUMS`. A `.deb` or `.rpm` downloaded by hand
 AUR is the only route that updates through the package manager. The tray and window flag a daemon whose version differs from theirs (after an update,
 `sudo systemctl restart mechctl`, or log out and in for the tray).
 
-The packages **only enable the service when the board is `X4HP4NAL`** (the one tested machine), and say so otherwise; the Arch packages never enable it
+The packages **only enable the service when the DMI board name is `WUJIE Series-X4HP4NAL`** (the one tested machine), and say so otherwise; the Arch packages never enable it
 automatically (`sudo systemctl enable --now mechctl`, `systemctl --global enable mechgui`). Removing the package stops the daemon, and its stop hook hands the
 fans and the charge gate back to the EC.
 

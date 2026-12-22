@@ -9,6 +9,19 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+### Added
+- First-run and health screen in the window: when the background service is not installed, not running, failed, or missing its `acpi_call`
+  kernel module, the window says so in plain words (with the install hint for the distribution) and offers a button that turns it on or restarts it
+  through the desktop's password dialog (`pkexec`). A daemon of a different version gets an "Update almost finished" card with a restart button.
+  The tray menu shows a "Background service not running" entry that opens it.
+- About page: "Startup" switch for starting the tray at login (shown only when the tray's user service exists).
+- A warning when this laptop's board is not the tested one.
+- Developer flags `--demo-setup STATE` and `--demo-board NAME` render those screens for screenshots without touching the system.
+
+### Fixed
+- The board check compared the DMI board name with `X4HP4NAL`; the firmware reports `WUJIE Series-X4HP4NAL`. The `.deb`/`.rpm` post-install script would
+  have declined to enable the service on the tested laptop. (Present in the 0.1.1 tag; no package from it was published.)
+
 ## [0.1.1] - 2026-12-21
 
 ### Added

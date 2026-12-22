@@ -1,7 +1,9 @@
 //! mechgui: tray icon (right-click to pick power/fan profiles) plus a window.
 
+mod health;
 mod icon;
 
+use health::{Fix, Setup};
 use iced::futures::channel::{mpsc, oneshot};
 use iced::futures::{SinkExt, StreamExt};
 use iced::widget::{Column, button, canvas, column, container, progress_bar, row, scrollable, text};
@@ -258,6 +260,18 @@ impl ksni::Tray for MechTray {
             .into(),
             MenuItem::Separator,
         ];
+        if st.version.is_none() {
+            // no daemon: the window explains why and can fix it
+            v.push(
+                StandardItem {
+                    label: "Background service not running: open to set up".into(),
+                    activate: Box::new(|_| send(Event::Open)),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            v.push(MenuItem::Separator);
+        }
         let radio =
             |label: &str, names: Vec<String>, current: Option<String>, mk: fn(String) -> Request, pretty: bool| -> ksni::MenuItem<Self> {
                 let selected = current.as_ref().and_then(|c| names.iter().position(|n| n == c)).unwrap_or(0);
@@ -389,6 +403,16 @@ struct App {
     error: Option<String>,
     tray: Option<Handle<MechTray>>,
     about: bool,
+    /// Why the daemon is not answering (or `Ready`). Only probed while it is not healthy.
+    setup: Setup,
+    /// This laptop's board name when it is not the tested one.
+    untested: Option<String>,
+    probing: bool,
+    fixing: bool,
+    /// Is the tray started at login? None: no unit to toggle.
+    login: Option<bool>,
+    /// `--demo-setup`: pin the setup state for screenshots, probing nothing.
+    demo: Option<Setup>,
 }
 
 #[derive(Debug, Clone)]
@@ -401,6 +425,15 @@ enum Message {
     Applied(Result<Box<Status>, String>),
     Tray(Event),
     Opened,
+    /// What `health::probe` found out about a daemon that is not answering.
+    Probed(Box<Setup>),
+    /// The setup card's button.
+    Fix(Fix),
+    Fixed(Result<(), String>),
+    Recheck,
+    LoginState(Option<bool>),
+    SetLogin(bool),
+    LoginSet(Result<(), String>),
     ShowAbout(bool),
     OpenLink(&'static str),
     Closed(window::Id),
@@ -447,7 +480,19 @@ fn boot() -> (App, Task<Message>) {
         error: None,
         tray,
         about: arg_value("--page").as_deref() == Some("about"),
+        setup: Setup::Ready,
+        untested: health::untested_board(health::board_name().as_deref()),
+        probing: false,
+        fixing: false,
+        login: None,
+        demo: arg_value("--demo-setup").and_then(|n| demo_setup(&n)),
     };
+    if arg_value("--demo-board").is_some() {
+        app.untested = arg_value("--demo-board");
+    }
+    if let Some(d) = &app.demo {
+        app.setup = d.clone();
+    }
     app.record();
     let task = if tray_only {
         Task::none()
@@ -466,7 +511,13 @@ fn boot() -> (App, Task<Message>) {
             open
         }
     };
-    (app, task)
+    // sort out right away whether the daemon is healthy, instead of after the first tick
+    let login = if app.about {
+        blocking(health::login_enabled).map(Message::LoginState)
+    } else {
+        Task::none()
+    };
+    (app, Task::batch([task, App::fetch(), login]))
 }
 
 impl App {
@@ -514,7 +565,38 @@ impl App {
                     self.record();
                     self.sync_tray();
                 }
+                self.check_health()
+            }
+            Message::Probed(setup) => {
+                self.probing = false;
+                if self.demo.is_none() {
+                    self.setup = *setup;
+                }
                 Task::none()
+            }
+            Message::Fix(fix) => {
+                self.fixing = true;
+                self.error = None;
+                blocking(move || health::run_fix(fix)).map(Message::Fixed)
+            }
+            Message::Fixed(r) => {
+                self.fixing = false;
+                if let Err(e) = r {
+                    self.error = Some(e);
+                }
+                Self::fetch()
+            }
+            Message::Recheck => Self::fetch(),
+            Message::LoginState(v) => {
+                self.login = v;
+                Task::none()
+            }
+            Message::SetLogin(on) => blocking(move || health::set_login(on)).map(Message::LoginSet),
+            Message::LoginSet(r) => {
+                if let Err(e) = r {
+                    self.error = Some(e);
+                }
+                blocking(health::login_enabled).map(Message::LoginState)
             }
             Message::SetFan(name) => self.apply(Request::SetFanProfile { name }),
             Message::SetPower(name) => self.apply(Request::SetPowerProfile { name }),
@@ -553,7 +635,11 @@ impl App {
             Message::Opened => Task::none(),
             Message::ShowAbout(b) => {
                 self.about = b;
-                Task::none()
+                if b {
+                    blocking(health::login_enabled).map(Message::LoginState)
+                } else {
+                    Task::none()
+                }
             }
             Message::OpenLink(url) => {
                 let _ = std::process::Command::new("xdg-open").arg(url).spawn();
@@ -591,6 +677,24 @@ impl App {
         }
     }
 
+    /// After every status read: if the daemon is not the one this window expects, find out why (once at a time).
+    fn check_health(&mut self) -> Task<Message> {
+        if let Some(d) = &self.demo {
+            self.setup = d.clone();
+            return Task::none();
+        }
+        let daemon = self.status.version.clone();
+        if daemon.as_deref() == Some(VERSION) {
+            self.setup = Setup::Ready;
+            return Task::none();
+        }
+        if self.probing {
+            return Task::none();
+        }
+        self.probing = true;
+        blocking(move || Box::new(health::probe(daemon, VERSION))).map(Message::Probed)
+    }
+
     fn apply(&mut self, req: Request) -> Task<Message> {
         self.busy = true;
         self.error = None;
@@ -613,7 +717,7 @@ impl App {
 
     fn view(&self, _id: window::Id) -> Element<'_, Message> {
         if self.about {
-            return about_view(self.status.version.as_deref());
+            return about_view(self.status.version.as_deref(), self.login);
         }
         let st = &self.status;
         let mut c: Column<Message> = column![].spacing(10).padding(16);
@@ -644,75 +748,96 @@ impl App {
             c = c.push(text(format!("Warning: {w}")).size(13).color(Color::from_rgb(0.9, 0.64, 0.24)));
         }
 
-        // controls: one card, three rows
-        let fan_note = "Auto is the firmware's own curve. Max runs both fans at 100%.";
-        let mut controls: Column<Message> = column![
-            control_row("Power", self.choices(&st.power_profiles, st.power_profile.as_deref(), true)),
-            control_row("Fans", self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false)),
-        ]
-        .spacing(10);
-        let mut notes = vec![fan_note.to_string()];
-        if let Some(ch) = &st.charge {
-            controls = controls.push(control_row("Charge limit", self.charge_choices(ch)));
-            if !ch.supported {
-                notes.push(ch.note.clone().unwrap_or_else(|| "Charge limit unavailable.".into()));
-            } else if ch.enabled {
-                let hold = if ch.holding {
-                    format!(
-                        "Holding the battery at {}% while plugged in.",
-                        st.battery.as_ref().map(|b| b.percent).unwrap_or(ch.limit)
-                    )
-                } else {
-                    format!("Charging stops near {}% while plugged in.", ch.limit)
-                };
-                notes.push(hold);
-                if let Some(n) = &ch.note {
-                    notes.push(n.clone());
-                }
-            }
+        // not talking to a healthy daemon: say why, and offer the fix, instead of a window full of dashes
+        let healthy = matches!(self.setup, Setup::Ready | Setup::Mismatch(_));
+        if let Setup::Mismatch(d) = &self.setup {
+            c = c.push(mismatch_card(d, self.fixing));
         }
-        for n in notes {
-            controls = controls.push(text(n).size(12).color(MUTED));
-        }
-        c = c.push(card("Controls", controls.into()));
-
-        // fans
-        let mut fans = row![].spacing(12);
-        for f in &st.fans {
-            let duty = f.percent.unwrap_or(0) as f32;
-            let rpm = f.rpm.map(|r| r.to_string()).unwrap_or_else(|| "n/a".into());
-            let hot = if f.rpm.unwrap_or(0) > 0 { ACCENT } else { MUTED };
-            fans = fans.push(
-                container(
-                    column![
-                        text(f.label.clone()).size(12).color(MUTED),
-                        row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End),
-                        progress_bar(0.0..=100.0, duty)
-                            .length(Length::Fill)
-                            .girth(6)
-                            .style(bar_style(ACCENT)),
-                        text(format!("duty {duty:.0}%")).size(12).color(MUTED),
-                    ]
-                    .spacing(6),
-                )
-                .padding(12)
-                .width(Length::Fill)
-                .style(inner_style),
+        if !healthy {
+            c = c.push(setup_card(&self.setup, self.untested.as_deref(), self.fixing));
+        } else if let Some(b) = &self.untested {
+            c = c.push(
+                text(format!(
+                    "This laptop (board {b}) is not the tested model; fan and charge control may misbehave."
+                ))
+                .size(13)
+                .color(Color::from_rgb(0.9, 0.64, 0.24)),
             );
         }
-        if st.fans.is_empty() {
-            fans = fans.push(text("Fans not readable (is acpi_call loaded?)").size(13).color(MUTED));
-        }
-        c = c.push(card("Fans", fans.into()));
 
-        // history
-        let chart = canvas(Chart {
-            history: self.history.iter().copied().collect(),
-            now: Instant::now(),
-        })
-        .width(Length::Fill)
-        .height(Length::Fixed(150.0));
-        c = c.push(card("Last two minutes", column![chart, legend()].spacing(4).into()));
+        // controls: one card, three rows
+        if healthy {
+            let fan_note = "Auto is the firmware's own curve. Max runs both fans at 100%.";
+            let mut controls: Column<Message> = column![
+                control_row("Power", self.choices(&st.power_profiles, st.power_profile.as_deref(), true)),
+                control_row("Fans", self.choices(&st.fan_profiles, st.fan_profile.as_deref(), false)),
+            ]
+            .spacing(10);
+            let mut notes = vec![fan_note.to_string()];
+            if let Some(ch) = &st.charge {
+                controls = controls.push(control_row("Charge limit", self.charge_choices(ch)));
+                if !ch.supported {
+                    notes.push(ch.note.clone().unwrap_or_else(|| "Charge limit unavailable.".into()));
+                } else if ch.enabled {
+                    let hold = if ch.holding {
+                        format!(
+                            "Holding the battery at {}% while plugged in.",
+                            st.battery.as_ref().map(|b| b.percent).unwrap_or(ch.limit)
+                        )
+                    } else {
+                        format!("Charging stops near {}% while plugged in.", ch.limit)
+                    };
+                    notes.push(hold);
+                    if let Some(n) = &ch.note {
+                        notes.push(n.clone());
+                    }
+                }
+            }
+            for n in notes {
+                controls = controls.push(text(n).size(12).color(MUTED));
+            }
+            c = c.push(card("Controls", controls.into()));
+        }
+
+        // fans
+        if healthy {
+            let mut fans = row![].spacing(12);
+            for f in &st.fans {
+                let duty = f.percent.unwrap_or(0) as f32;
+                let rpm = f.rpm.map(|r| r.to_string()).unwrap_or_else(|| "n/a".into());
+                let hot = if f.rpm.unwrap_or(0) > 0 { ACCENT } else { MUTED };
+                fans = fans.push(
+                    container(
+                        column![
+                            text(f.label.clone()).size(12).color(MUTED),
+                            row![text(rpm).font(BOLD).size(34).color(hot), text(" RPM").size(13).color(MUTED)].align_y(Alignment::End),
+                            progress_bar(0.0..=100.0, duty)
+                                .length(Length::Fill)
+                                .girth(6)
+                                .style(bar_style(ACCENT)),
+                            text(format!("duty {duty:.0}%")).size(12).color(MUTED),
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(12)
+                    .width(Length::Fill)
+                    .style(inner_style),
+                );
+            }
+            if st.fans.is_empty() {
+                fans = fans.push(text("Fans not readable (is acpi_call loaded?)").size(13).color(MUTED));
+            }
+            c = c.push(card("Fans", fans.into()));
+
+            // history
+            let chart = canvas(Chart {
+                history: self.history.iter().copied().collect(),
+                now: Instant::now(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(150.0));
+            c = c.push(card("Last two minutes", column![chart, legend()].spacing(4).into()));
+        }
 
         // temperatures
         let mut temps: Column<Message> = column![].spacing(6);
@@ -829,6 +954,159 @@ fn link_style(_: &Theme, status: button::Status) -> button::Style {
 }
 
 /// Empty when the daemon is the same build as this window.
+const INSTALL_URL: &str = "https://github.com/mattcarvercom/mechctl#install";
+const AMBER: Color = Color::from_rgb(0.9, 0.64, 0.24);
+
+/// `--demo-setup NAME`: a fixed setup state for screenshots.
+fn demo_setup(name: &str) -> Option<Setup> {
+    Some(match name {
+        "ready" => Setup::Ready,
+        "mismatch" => Setup::Mismatch("0.1.0".into()),
+        "not-installed" => Setup::NotInstalled,
+        "needs-module" => Setup::NeedsModule,
+        "stopped" => Setup::Stopped { enabled: false },
+        "stopped-enabled" => Setup::Stopped { enabled: true },
+        "failed" => Setup::Failed {
+            result: "exit-code".into(),
+        },
+        "starting" => Setup::Starting,
+        _ => return None,
+    })
+}
+
+fn primary_button<'a>(label: &str, msg: Option<Message>) -> Element<'a, Message> {
+    let b = button(text(label.to_string()).font(SEMI).size(14))
+        .padding([8, 16])
+        .style(seg_style(true));
+    match msg {
+        Some(m) => b.on_press(m).into(),
+        None => b.into(),
+    }
+}
+
+fn plain_button<'a>(label: &str, msg: Message) -> Element<'a, Message> {
+    button(text(label.to_string()).font(SEMI).size(14))
+        .padding([8, 16])
+        .style(seg_style(false))
+        .on_press(msg)
+        .into()
+}
+
+/// The window's answer to "the background service is not working": what is wrong, in plain words, and a button.
+fn setup_card<'a>(setup: &Setup, untested: Option<&str>, fixing: bool) -> Element<'a, Message> {
+    let mut body: Column<Message> = column![].spacing(10);
+    let wait = |label: &str, fix: Fix| {
+        if fixing {
+            primary_button("Waiting for permission...", None)
+        } else {
+            primary_button(label, Some(Message::Fix(fix)))
+        }
+    };
+    let on_label = if untested.is_some() { "Turn it on anyway" } else { "Turn it on" };
+    let title;
+    match setup {
+        Setup::NotInstalled => {
+            title = "The background service is not installed";
+            body = body
+                .push(text("MechRevo Control reads the fans and changes profiles through a small system service (mechctl). Install the package for your system, or run packaging/install.sh from the release download.").size(13))
+                .push(plain_button("Installation instructions", Message::OpenLink(INSTALL_URL)));
+        }
+        Setup::NeedsModule => {
+            title = "A kernel module is missing";
+            body = body
+                .push(text("The service talks to the laptop's embedded controller through the acpi_call kernel module, and it is not installed for this kernel.").size(13))
+                .push(text(health::module_hint()).size(13).color(ACCENT_HI))
+                .push(text("Install it, then check again.").size(13).color(MUTED))
+                .push(plain_button("Check again", Message::Recheck));
+        }
+        Setup::Stopped { enabled } => {
+            title = "The background service is not running";
+            let why = if *enabled {
+                "It is set to start at boot, but is not running right now."
+            } else {
+                "It is also not set to start at boot."
+            };
+            body = body
+                .push(text(format!("Without it this window cannot show fan speeds or change profiles. {why}")).size(13))
+                .push(wait(on_label, Fix::TurnOn));
+        }
+        Setup::Failed { result } => {
+            title = "The background service stopped with an error";
+            body = body
+                .push(text(format!("Its last run ended with: {result}. Turning it on again usually fixes this. If it keeps failing, the reason is in: journalctl -u mechctl")).size(13))
+                .push(wait("Try again", Fix::TurnOn));
+        }
+        Setup::Starting => {
+            title = "The background service is starting";
+            body = body
+                .push(text("It should answer in a few seconds. If this stays, restart it.").size(13))
+                .push(wait("Restart it", Fix::Restart));
+        }
+        Setup::Ready | Setup::Mismatch(_) => return column![].into(),
+    }
+    let mut out: Column<Message> = column![card(title, body.into())].spacing(10);
+    if let Some(b) = untested.filter(|_| !matches!(setup, Setup::NotInstalled)) {
+        out = out.push(card(
+            "This model has not been tested",
+            column![text(format!(
+                "MechRevo Control was built and tested on the Wujie 14XA (board {}). This laptop reports board \"{b}\". The service writes to the embedded controller, whose layout differs between models, so turn it on only if you accept that.",
+                health::TESTED_BOARD
+            ))
+            .size(13)
+            .color(AMBER)]
+            .into(),
+        ));
+    }
+    out.into()
+}
+
+/// The daemon is running, but is not the build this window came with (an update did not restart it).
+fn mismatch_card<'a>(daemon: &str, fixing: bool) -> Element<'a, Message> {
+    let btn = if fixing {
+        primary_button("Waiting for permission...", None)
+    } else {
+        primary_button("Restart the service", Some(Message::Fix(Fix::Restart)))
+    };
+    card(
+        "Update almost finished",
+        column![
+            text(format!(
+                "The background service is still version {daemon}; this window is {VERSION}. Restart the service to finish updating."
+            ))
+            .size(13),
+            btn
+        ]
+        .spacing(10)
+        .into(),
+    )
+}
+
+/// About page: should the tray start at login? Hidden when there is no user unit to toggle.
+fn startup_card<'a>(login: Option<bool>) -> Element<'a, Message> {
+    match login {
+        None => column![].into(),
+        Some(on) => card(
+            "Startup",
+            column![
+                text("Show the tray icon when you log in.").size(13),
+                row![
+                    button(text("On").font(SEMI).size(14))
+                        .padding([8, 16])
+                        .style(seg_style(on))
+                        .on_press(Message::SetLogin(true)),
+                    button(text("Off").font(SEMI).size(14))
+                        .padding([8, 16])
+                        .style(seg_style(!on))
+                        .on_press(Message::SetLogin(false)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8)
+            .into(),
+        ),
+    }
+}
+
 fn daemon_mismatch(daemon: Option<&str>) -> Option<String> {
     match daemon {
         Some(d) if d == VERSION => None,
@@ -837,7 +1115,7 @@ fn daemon_mismatch(daemon: Option<&str>) -> Option<String> {
     }
 }
 
-fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
+fn about_view<'a>(daemon: Option<&str>, login: Option<bool>) -> Element<'a, Message> {
     let mut title = column![
         text(APP_NAME).font(BOLD).size(30),
         text(APP_EXPANDED).size(14).color(MUTED),
@@ -848,7 +1126,7 @@ fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
     if let Some(m) = daemon_mismatch(daemon) {
         title = title.push(text(m).size(12).color(Color::from_rgb(0.9, 0.64, 0.24)));
     }
-    let body = column![
+    let mut body = column![
         title,
         text("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA (AMD Ryzen 7 H 255).")
             .size(14),
@@ -888,13 +1166,18 @@ fn about_view<'a>(daemon: Option<&str>) -> Element<'a, Message> {
             .spacing(4)
             .into()
         ),
+    ]
+    .spacing(12)
+    .padding(16);
+    if login.is_some() {
+        body = body.push(startup_card(login));
+    }
+    body = body.push(
         button(text("Back").font(SEMI).size(14))
             .padding([8, 16])
             .style(seg_style(false))
             .on_press(Message::ShowAbout(false)),
-    ]
-    .spacing(12)
-    .padding(16);
+    );
     container(body).width(Length::Fill).height(Length::Fill).style(root_style).into()
 }
 
@@ -1162,7 +1445,7 @@ fn main() -> iced::Result {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--page about], --dump-icons FILE, --dump-app-icon DIR"
+            "{APP_NAME} ({APP_EXPANDED}) {VERSION}\n\nUsage: mechgui [--tray]\n\n  --tray       start with only the tray icon (no window)\n  --version    print the version and exit\n  --help       print this help and exit\n\nA second mechgui asks the running one to show its window and exits.\nDeveloper switches: --screenshot FILE [--shot-delay SECS] [--page about] [--demo-setup STATE] [--demo-board NAME], --dump-icons FILE, --dump-app-icon DIR\n  (--demo-setup: ready, mismatch, not-installed, needs-module, stopped, stopped-enabled, failed, starting)"
         );
         return Ok(());
     }
