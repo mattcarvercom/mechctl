@@ -35,19 +35,33 @@ button to fix it (through the desktop's password dialog), instead of showing emp
 Two round buttons next to the battery status open the **settings** and **About**; a third, at the bottom right of the history chart, opens the **mini window**. The mini window is just the history chart and the
 heat bars in a small window, for keeping an eye on temperatures while you work; its pin button keeps it above other windows (on Wayland desktops this restarts mechgui through XWayland, because Wayland itself does not let a program do it). The chart can show the last 2, 5,
 10 or 15 minutes. Settings (hover the small "?" next to a label for its explanation) has: how often to look for a new release on GitHub (never, daily, weekly or monthly; it only asks GitHub's public release page, and
-there is a "Check now" button), whether closing the window keeps the app in the tray or quits it, always on top, and whether the tray starts at login.
+there is a "Check now" button, and the version you are running is shown beside it), which **notifications** you want (below), the language, whether closing the window keeps the app in the tray or quits it, always on top, and whether the tray starts at login.
 
 <p align="center">
   <img src="docs/img/mini.png" alt="The mini window: history chart and temperature bars" width="300">
-  <img src="docs/img/settings.png" alt="The settings page: update checks, closing behaviour, always on top, tray at login" width="300">
+  <img src="docs/img/settings.png" alt="The settings page: update checks, notifications, language, closing behaviour, always on top, tray at login" width="300">
 </p>
 
 The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M = Max; S, B, P and C are reserved for future profiles), and the
 **power profile** is the tile colour (green = Power saver, indigo = Balanced, orange = Performance, grey = unknown) plus one to three pips along the bottom.
 
+When a newer release has been found and not dismissed, the icon gets an **amber dot** in its corner (bottom row below), the tray menu starts with an
+"Update available" line, and the tooltip says so, for anyone who missed the notification.
+
 <p align="center">
-  <img src="docs/img/tray-icons.png" alt="Tray tiles: letters A M S B P C across, power profiles down" width="360">
+  <img src="docs/img/tray-icons.png" alt="Tray tiles: letters A M S B P C across, power profiles down, and the same tiles with the update dot in the bottom row" width="360">
 </p>
+
+### Notifications
+
+Settings → Notifications, through the desktop's standard notification service (`org.freedesktop.Notifications` on D-Bus, so GNOME, KDE and the others all show them):
+
+- **Updates** (on by default): one notification per new version.
+- **Temperatures** (off by default): a notification when the CPU, GPU or SSD stays above its level for about 20 seconds. The levels default to 90, 85 and
+  70 °C and are set per sensor in 5 °C steps. After an alert it stays quiet until the temperature has fallen 8 °C below the level, and never repeats within 10 minutes.
+  It is off by default because a laptop under load is often hot on purpose.
+
+They are sent by the tray process, so they work with the window closed.
 
 | Crate | What |
 |---|---|
@@ -61,6 +75,8 @@ The tray icon is a rounded tile: the **letter** is the fan profile (A = Auto, M 
 - **Fan profile**: **Auto** (the firmware's own curve) or **Max** (both fans at 100 %, held by the EC). There is deliberately nothing in between, see below.
 - **Charge limit**: Off / 60 / 70 / 80 / 90 %. Holds the battery near the limit while on AC. On by default at 80 %.
 - **Real RPM** for both fans, read from the EC's tachometer registers, plus CPU / GPU / SSD temperature (AMD and Intel sensors; a sensor your laptop lacks is left out), battery, and a history chart (2 to 15 minutes, your choice).
+- **Notifications** (optional): when a new version is out, and when the CPU, GPU or SSD stays too hot (levels you set). See below.
+- **20 languages** (English, Chinese, and the 17 languages DSM supports), chosen automatically from the system or in Settings.
 - **Tray icon**: a rounded tile. The **letter is the fan profile** (A = Auto, M = Max; S/B/P/C are reserved for future profiles). The **power profile** is the
   tile colour (green / indigo / orange) **and** a one-to-three pip meter along the bottom, so it still reads without colour. Tooltip and menu
   show the full state and live RPM.
@@ -90,6 +106,10 @@ update, `sudo systemctl restart mechctl`, or log out and in for the tray).
 ### Updating from the window
 
 When the update check finds a newer release, the "Update available" card (and Settings → Updates) has an **Install update** button. It:
+
+<p align="center">
+  <img src="docs/img/update.png" alt="The window with the Update available card: Install update, View release and Not now" width="360">
+</p>
 
 1. downloads the release file that fits how this copy was installed: the tarball for an install under `/usr/local`, the `.deb` for a dpkg-owned install, the
    `.rpm` for an rpm-owned install with dnf. Only `https://github.com/mattcarvercom/mechctl/releases/download/...` is ever fetched, with a size limit;

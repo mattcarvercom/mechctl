@@ -8,6 +8,8 @@ echo "$NEW" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "usage: $0 MAJOR.MIN
 OLD=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ "$OLD" != "$NEW" ] || { echo "already at $NEW" >&2; exit 1; }
 sed -i "0,/^version = \"$OLD\"/s//version = \"$NEW\"/" Cargo.toml
+# the crates name each other with a version too (path dependencies), and it has to follow
+sed -i "s|\(path = \"\.\./[^\"]*\"\)|\1|; s|version = \"$OLD\", path = \"\.\./|version = \"$NEW\", path = \"../|" crates/*/Cargo.toml
 cargo update --workspace --offline >/dev/null 2>&1 || cargo check --workspace >/dev/null
 echo "version: $OLD -> $NEW"
 echo

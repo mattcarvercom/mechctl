@@ -3065,16 +3065,19 @@ fn dump_icons(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let letters = ['A', 'M', 'S', 'B', 'P', 'C'];
     let powers = [Some("power-saver"), Some("balanced"), Some("performance"), None];
     let (cell, pad) = (64u32, 12u32);
-    let (w, h) = (pad + letters.len() as u32 * (cell + pad), pad + powers.len() as u32 * (cell + pad));
+    // one more row than there are powers: Balanced again, with the update dot
+    let rows = powers.len() + 1;
+    let (w, h) = (pad + letters.len() as u32 * (cell + pad), pad + rows as u32 * (cell + pad));
     let mut img = vec![0u8; (w * h * 4) as usize];
     for px in img.chunks_mut(4) {
         px.copy_from_slice(&[0x2b, 0x2d, 0x38, 0xff]); // a panel-ish grey so transparency is visible
     }
-    for (r, p) in powers.iter().enumerate() {
+    for r in 0..rows {
+        let p = &powers[r.min(powers.len() - 1).min(if r == powers.len() { 1 } else { r })];
         for (c, l) in letters.iter().enumerate() {
             let mut tile = icon::render(cell, *l, icon::power_color(*p), icon::power_level(*p));
-            if r == powers.len() - 1 {
-                icon::badge(cell, &mut tile); // the last row shows the update badge
+            if r == powers.len() {
+                icon::badge(cell, &mut tile);
             }
             let (x0, y0) = (pad + c as u32 * (cell + pad), pad + r as u32 * (cell + pad));
             for y in 0..cell {

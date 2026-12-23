@@ -9,6 +9,8 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Added
 
 - **Notifications** (Settings → Notifications): a desktop notification, once per version, when an update is found (on by default), and an optional temperature alert for the CPU, GPU and SSD with a level you set for each (off by default). An alert needs the reading to stay above its level for about 20 seconds, then waits for a real cool-down and at least 10 minutes. Sent through the standard `org.freedesktop.Notifications` D-Bus service.
@@ -16,11 +18,24 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - Settings → Updates shows the running version.
 - **Show window** now raises a window buried behind others on Wayland (it opens a fresh window, since a tray click cannot give focus).
 
+### Changed
+
+- Mini window: the range buttons read 2m, 5m, 10m, 15m and the fan legend sits beside them in the top row, so the window is shorter (it grows a little when the service is not running, to fit the warning).
+- The mini-window button sits next to the History title. The fan cards are titled in the fans' chart colors, which replaces the legend under the chart.
+- Main window: the notes under the controls moved behind "?" icons next to Fans and Charge limit. The charge note now says that above the limit and plugged in the laptop runs from the charger and the battery is not drained (it only comes down when you unplug).
+- Settings: the long explanations moved behind small round "?" icons next to each label (hover to read), so the page shows just the controls.
+- The main window no longer shows the version at the bottom (it is on the About page). Escape goes back from About and Settings. The tray menu has Settings.
+- Main window no longer repeats the name: the window title says MechRevo Control, the header spells out "Mechanical Revolution Control" once in small text, and the footer shows only the version.
+- Each screen opens at the height its content needs (the setup screens, About and the main window no longer share one tall window) and resizes when
+  the content changes; the minimum height is lower.
+- Tray: a click (Activate) and a middle click now show or hide the window. GNOME's AppIndicator extension never delivers a single left click as
+  Activate (it opens the menu after the double-click interval, ~0.4 s), so there a double click or middle click toggles; KDE toggles on a single click.
+  The menu entry is now "Show window".
+
 ### Fixed
 
 - The Updates and Closing button rows wrap instead of being cut off in long languages (French "Mensuel", "Quitter").
 - The in-app updater: `install.sh` has a full PATH under pkexec, so a good install no longer reports "could not install".
-
 - **Install update**: the "Update available" card (and Settings → Updates) downloads the release file that fits how this copy was installed, checks it against the release's `SHA256SUMS` (a mismatch deletes it), asks for your password and installs it through the new `mechctl self-update` (which copies the file somewhere only root can reach while hashing it, so it installs exactly what was checked), then offers **Restart now**. Tarball installs under `/usr/local`, dpkg-owned (`apt-get`) and rpm-owned with dnf are supported; pacman/AUR installs are left to pacman. `packaging/install.sh` gained `--system-only` and works without `sudo` when run as root. Developers can point the check at a local server with `MECHGUI_UPDATE_API=http://127.0.0.1:PORT/latest.json`.
 - Translations: English and 19 languages (the Chinese ones and Synology DSM's set), machine-made, with a Language setting (Automatic follows the system language, English when it is not one we have). The window, the tray menu, tooltips and messages are translated; a missing translation falls back to English. Window heights are measured per language (`scripts/measure-heights.py`).
 - Warnings, errors and notices carry an icon (a triangle for warnings, a cross in a circle for errors, an "i" for information) so they stand out from plain labels.
@@ -45,27 +60,10 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - About page: "Startup" switch for starting the tray at login (shown only when the tray's user service exists).
 - A warning when this laptop's board is not the tested one.
 - Developer flags `--demo-setup STATE` and `--demo-board NAME` render those screens for screenshots without touching the system.
-
-### Fixed
 - Changing a window's size from code left it stretched on Wayland (the renderer kept the old size while the compositor squashed the picture): going
   to Settings or About, and opening Settings afterwards, drew everything distorted. A screen that needs a different size now opens in a new window of
   that size. The tray-at-login state and the service log are read before a window opens, so a page no longer changes size right after it appears.
 - "Always on top" now works on Wayland desktops too. Wayland does not let a program ask for it, so while it is on mechgui runs through XWayland (X11 compatibility) and returns to native Wayland when it is off. Where there is no XWayland the setting is shown as not available instead of doing nothing. The chart history is carried across that restart. Turning it off takes effect at once, and mechgui goes back to normal at its next start.
-
-### Changed
-- Mini window: the range buttons read 2m, 5m, 10m, 15m and the fan legend sits beside them in the top row, so the window is shorter (it grows a little when the service is not running, to fit the warning).
-- The mini-window button sits next to the History title. The fan cards are titled in the fans' chart colors, which replaces the legend under the chart.
-- Main window: the notes under the controls moved behind "?" icons next to Fans and Charge limit. The charge note now says that above the limit and plugged in the laptop runs from the charger and the battery is not drained (it only comes down when you unplug).
-- Settings: the long explanations moved behind small round "?" icons next to each label (hover to read), so the page shows just the controls.
-- The main window no longer shows the version at the bottom (it is on the About page). Escape goes back from About and Settings. The tray menu has Settings.
-- Main window no longer repeats the name: the window title says MechRevo Control, the header spells out "Mechanical Revolution Control" once in small text, and the footer shows only the version.
-- Each screen opens at the height its content needs (the setup screens, About and the main window no longer share one tall window) and resizes when
-  the content changes; the minimum height is lower.
-- Tray: a click (Activate) and a middle click now show or hide the window. GNOME's AppIndicator extension never delivers a single left click as
-  Activate (it opens the menu after the double-click interval, ~0.4 s), so there a double click or middle click toggles; KDE toggles on a single click.
-  The menu entry is now "Show window".
-
-### Fixed
 - The board check compared the DMI board name with `X4HP4NAL`; the firmware reports `WUJIE Series-X4HP4NAL`. The `.deb`/`.rpm` post-install script would
   have declined to enable the service on the tested laptop. (Present in the 0.1.1 tag; no package from it was published.)
 
