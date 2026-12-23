@@ -1025,6 +1025,26 @@ impl App {
     }
 
     /// The window size this screen needs (see `height_for`).
+    /// Bring the window to the front, opening it if it is hidden.
+    /// On Wayland an app cannot raise its own window (there is no activation token from a tray click, so
+    /// `gain_focus` is ignored and the window stays behind). A freshly mapped window is placed in front by the
+    /// compositor, so there the old window is replaced by a new one, as a resize does.
+    fn raise_window(&mut self) -> Task<Message> {
+        let open = |app: &mut App| {
+            let (id, t) = window::open(window_settings(app.open_size(), app.settings.always_on_top, app.mini, app.pos));
+            app.window = Some(id);
+            t.map(Message::Opened)
+        };
+        match self.window {
+            None => open(self),
+            Some(old) if std::env::var_os("WAYLAND_DISPLAY").is_some() => {
+                let t = open(self);
+                Task::batch([t, window::close(old)])
+            }
+            Some(id) => window::gain_focus(id),
+        }
+    }
+
     fn wanted_size(&self) -> iced::Size {
         if self.mini {
             let healthy = matches!(self.setup, Setup::Ready | Setup::Mismatch(_));
@@ -1254,14 +1274,7 @@ impl App {
                 self.sync_tray();
                 Task::none()
             }
-            Message::Tray(Event::Open) => match self.window {
-                Some(id) => window::gain_focus(id),
-                None => {
-                    let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
-                    self.window = Some(id);
-                    t.map(Message::Opened)
-                }
-            },
+            Message::Tray(Event::Open) => self.raise_window(),
             Message::Tray(Event::Toggle) => match self.window {
                 Some(id) => {
                     // hiding to the tray is not quitting, whatever "closing the window" is set to do
@@ -1471,26 +1484,12 @@ impl App {
             Message::Tray(Event::Settings) => {
                 self.page = Page::Settings;
                 self.mini = false;
-                match self.window {
-                    Some(id) => window::gain_focus(id),
-                    None => {
-                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
-                        self.window = Some(id);
-                        t.map(Message::Opened)
-                    }
-                }
+                self.raise_window()
             }
             Message::Tray(Event::About) => {
                 self.page = Page::About;
                 self.mini = false;
-                match self.window {
-                    Some(id) => window::gain_focus(id),
-                    None => {
-                        let (id, t) = window::open(window_settings(self.open_size(), self.settings.always_on_top, self.mini, self.pos));
-                        self.window = Some(id);
-                        t.map(Message::Opened)
-                    }
-                }
+                self.raise_window()
             }
             Message::TakeShot => match self.window {
                 Some(id) => window::screenshot(id).map(Message::Shot),
@@ -1880,11 +1879,13 @@ impl App {
                 }
             }
         }
-        let updates = card_info(
+        let updates = card_info_end(
             &t!("Updates"),
             &t!(
                 "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release."
             ),
+            // the running version, so Settings answers "am I current?" without opening About
+            Some(t!("Version {v}", v = VERSION)),
             column![
                 control_row_tip(&t!("Check"), None, freq.into()),
                 text(status).size(13).color(MUTED),
@@ -2662,19 +2663,26 @@ fn control_row_tip<'a>(label: &str, tip: Option<&str>, body: Element<'a, Message
 
 /// A card whose title carries a "?" with the explanation.
 fn card_info<'a>(title: &str, tip: &str, body: Element<'a, Message>) -> Element<'a, Message> {
-    container(
-        column![
-            row![text(title.to_string()).font(SEMI).size(13).color(MUTED), info_icon(tip)]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            body
-        ]
-        .spacing(10),
-    )
-    .padding(12)
-    .width(Length::Fill)
-    .style(card_style)
-    .into()
+    card_info_end(title, tip, None, body)
+}
+
+/// `card_info` with a short muted note at the right end of the title row.
+fn card_info_end<'a>(title: &str, tip: &str, end: Option<String>, body: Element<'a, Message>) -> Element<'a, Message> {
+    let mut head = row![text(title.to_string()).font(SEMI).size(13).color(MUTED), info_icon(tip)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    if let Some(e) = end {
+        // a fixed height, so this row is no taller than the plain title row
+        head = head
+            .push(container(text("")).width(Length::Fill))
+            .push(text(e).size(13).color(MUTED))
+            .height(Length::Fixed(16.0));
+    }
+    container(column![head, body].spacing(10))
+        .padding(12)
+        .width(Length::Fill)
+        .style(card_style)
+        .into()
 }
 
 fn inner_style(_: &Theme) -> container::Style {
