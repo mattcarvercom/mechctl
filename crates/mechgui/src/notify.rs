@@ -4,9 +4,21 @@
 use std::collections::HashMap;
 use zbus::zvariant::Value;
 
+/// One session-bus connection for the life of the program. GNOME Shell ties a notification to the program that sent it
+/// and takes it down when that program leaves the bus, so a connection opened just for one `Notify` call would make the
+/// notification vanish at once.
+fn connection() -> Result<zbus::blocking::Connection, String> {
+    static CONN: std::sync::Mutex<Option<zbus::blocking::Connection>> = std::sync::Mutex::new(None);
+    let mut c = CONN.lock().map_err(|e| e.to_string())?;
+    if c.is_none() {
+        *c = Some(zbus::blocking::Connection::session().map_err(|e| e.to_string())?);
+    }
+    Ok(c.clone().expect("just set"))
+}
+
 /// Show a notification. Blocking: call off the UI thread. An error means no notification service answered.
 pub fn send(summary: &str, body: &str, urgent: bool) -> Result<(), String> {
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = connection()?;
     let mut hints: HashMap<&str, Value> = HashMap::new();
     hints.insert("urgency", Value::U8(if urgent { 2 } else { 1 }));
     hints.insert("desktop-entry", Value::from("mechgui"));

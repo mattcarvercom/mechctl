@@ -3148,6 +3148,8 @@ fn main() -> iced::Result {
                 notify::send(&summary, &body, urgent).map_or_else(|e| e, |_| "sent".into())
             );
         }
+        // stay on the bus a while, as the tray does, so the desktop does not drop them with the sender
+        std::thread::sleep(Duration::from_secs(15));
         return Ok(());
     }
     if arg_value("--screenshot").is_none() {
