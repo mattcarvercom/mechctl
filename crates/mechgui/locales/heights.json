@@ -1,7 +1,7 @@
 {
   "cs": {
     "about": 564,
-    "about_warn": 589,
+    "about_warn": 590,
     "failed_log": 456,
     "main_mismatch": 856,
     "main_ready": 718,
@@ -18,7 +18,7 @@
   },
   "da": {
     "about": 564,
-    "about_warn": 589,
+    "about_warn": 590,
     "failed_log": 456,
     "main_mismatch": 856,
     "main_ready": 718,
@@ -34,8 +34,8 @@
     "update_card": 158
   },
   "de": {
-    "about": 580,
-    "about_warn": 606,
+    "about": 581,
+    "about_warn": 607,
     "failed_log": 456,
     "main_mismatch": 916,
     "main_ready": 760,
@@ -68,8 +68,8 @@
     "update_card": 141
   },
   "es": {
-    "about": 580,
-    "about_warn": 606,
+    "about": 581,
+    "about_warn": 607,
     "failed_log": 456,
     "main_mismatch": 941,
     "main_ready": 802,
@@ -86,7 +86,7 @@
   },
   "fr": {
     "about": 598,
-    "about_warn": 623,
+    "about_warn": 624,
     "failed_log": 456,
     "main_mismatch": 958,
     "main_ready": 802,
@@ -94,7 +94,7 @@
     "mini_warn": 258,
     "needs_module": 353,
     "not_installed": 284,
-    "settings_login": 875,
+    "settings_login": 876,
     "starting": 268,
     "stopped": 284,
     "untested_main": 44,
@@ -102,7 +102,7 @@
     "update_card": 158
   },
   "hu": {
-    "about": 614,
+    "about": 615,
     "about_warn": 640,
     "failed_log": 456,
     "main_mismatch": 916,
@@ -119,8 +119,8 @@
     "update_card": 158
   },
   "it": {
-    "about": 580,
-    "about_warn": 606,
+    "about": 581,
+    "about_warn": 607,
     "failed_log": 456,
     "main_mismatch": 899,
     "main_ready": 760,
@@ -136,8 +136,8 @@
     "update_card": 158
   },
   "ja": {
-    "about": 562,
-    "about_warn": 588,
+    "about": 563,
+    "about_warn": 589,
     "failed_log": 456,
     "main_mismatch": 856,
     "main_ready": 718,
@@ -171,7 +171,7 @@
   },
   "nb": {
     "about": 564,
-    "about_warn": 589,
+    "about_warn": 590,
     "failed_log": 456,
     "main_mismatch": 856,
     "main_ready": 718,
@@ -187,8 +187,8 @@
     "update_card": 158
   },
   "nl": {
-    "about": 580,
-    "about_warn": 606,
+    "about": 581,
+    "about_warn": 607,
     "failed_log": 456,
     "main_mismatch": 899,
     "main_ready": 760,
@@ -204,7 +204,7 @@
     "update_card": 158
   },
   "pl": {
-    "about": 614,
+    "about": 615,
     "about_warn": 640,
     "failed_log": 456,
     "main_mismatch": 899,
@@ -222,7 +222,7 @@
   },
   "pt-BR": {
     "about": 564,
-    "about_warn": 589,
+    "about_warn": 590,
     "failed_log": 456,
     "main_mismatch": 941,
     "main_ready": 802,
@@ -239,7 +239,7 @@
   },
   "pt-PT": {
     "about": 598,
-    "about_warn": 623,
+    "about_warn": 624,
     "failed_log": 456,
     "main_mismatch": 899,
     "main_ready": 760,
@@ -255,8 +255,8 @@
     "update_card": 158
   },
   "ru": {
-    "about": 580,
-    "about_warn": 606,
+    "about": 581,
+    "about_warn": 607,
     "failed_log": 456,
     "main_mismatch": 916,
     "main_ready": 760,
@@ -273,7 +273,7 @@
   },
   "sv": {
     "about": 564,
-    "about_warn": 589,
+    "about_warn": 590,
     "failed_log": 456,
     "main_mismatch": 899,
     "main_ready": 760,
@@ -289,8 +289,8 @@
     "update_card": 158
   },
   "tr": {
-    "about": 580,
-    "about_warn": 606,
+    "about": 581,
+    "about_warn": 607,
     "failed_log": 456,
     "main_mismatch": 856,
     "main_ready": 718,

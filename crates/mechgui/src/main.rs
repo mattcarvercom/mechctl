@@ -2112,7 +2112,17 @@ impl App {
             ));
         }
 
-        let mut body: Column<Message> = column![text(t!("Settings")).font(BOLD).size(22)].spacing(12).padding(16);
+        let mut body: Column<Message> = column![
+            row![
+                text(t!("Settings")).font(BOLD).size(22),
+                container(icon_button(Glyph::Back, &t!("Back"), Message::ShowPage(Page::Main), false))
+                    .width(Length::Fill)
+                    .align_x(Alignment::End),
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(12)
+        .padding(16);
         if let Some(e) = &self.error {
             body = body.push(error_row(e, self.error_cmd.as_deref()));
         }
@@ -2120,7 +2130,7 @@ impl App {
             .push(updates)
             .push(card(&t!("Notifications"), alerts.into()))
             .push(card(&t!("Window"), window.into()))
-            .push(plain_button(&t!("Back"), Message::ShowPage(Page::Main)));
+            .push(back_row());
         container(scrollable(body))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -2305,6 +2315,8 @@ enum Glyph {
     Expand,
     Pin,
     Close,
+    /// an arrow pointing left: back to the main window
+    Back,
     /// triangle with an exclamation mark
     Warn,
     /// circle with a cross
@@ -2375,6 +2387,16 @@ impl<Msg> canvas::Program<Msg> for GlyphDraw {
                     &Path::rectangle(Point::new(x0 + i, y0 + i), iced::Size::new(x1 - x0 - 2.0 * i, y1 - y0 - 2.0 * i)),
                     line,
                 );
+            }
+            Glyph::Back => {
+                let d = r * 0.55;
+                f.stroke(&Path::line(Point::new(c.x + d, c.y), Point::new(c.x - d, c.y)), line);
+                let head = Path::new(|b| {
+                    b.move_to(Point::new(c.x - d * 0.1, c.y - d * 0.9));
+                    b.line_to(Point::new(c.x - d, c.y));
+                    b.line_to(Point::new(c.x - d * 0.1, c.y + d * 0.9));
+                });
+                f.stroke(&head, line.with_line_join(canvas::LineJoin::Round));
             }
             Glyph::Close => {
                 let d = r * 0.5;
@@ -2668,6 +2690,14 @@ fn mismatch_card<'a>(daemon: &str, fixing: bool) -> Element<'a, Message> {
     )
 }
 
+/// The Back button at the bottom, on the right where a dialog's confirm/cancel buttons sit.
+fn back_row<'a>() -> Element<'a, Message> {
+    container(plain_button(&t!("Back"), Message::ShowPage(Page::Main)))
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .into()
+}
+
 fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
     let mut title = column![
         text(APP_NAME).font(BOLD).size(30),
@@ -2708,7 +2738,7 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
         }
     }
     let body = column![
-        title,
+        row![title, container(icon_button(Glyph::Back, &t!("Back"), Message::ShowPage(Page::Main), false)).width(Length::Fill).align_x(Alignment::End)],
         text(t!("Power, fan and battery-charge control for Mechrevo (Uniwill EC) laptops. Written in Rust, built and tested on the Wujie 14XA (AMD Ryzen 7 H 255)."))
             .size(14),
         card(
@@ -2747,7 +2777,7 @@ fn about_view<'a>(setup: &Setup, fixing: bool) -> Element<'a, Message> {
             .spacing(4)
             .into()
         ),
-        plain_button(&t!("Back"), Message::ShowPage(Page::Main)),
+        back_row(),
     ]
     .spacing(12)
     .padding(16);

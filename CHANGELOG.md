@@ -16,6 +16,7 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 - **Notifications** (Settings → Notifications): a desktop notification, once per version, when an update is found (on by default), and an optional temperature alert for the CPU, GPU and SSD with a level you set for each (off by default). An alert needs the reading to stay above its level for about 20 seconds, then waits for a real cool-down and at least 10 minutes. Sent through the standard `org.freedesktop.Notifications` D-Bus service.
 - A new release also puts an amber dot on the tray icon and a line at the top of the tray menu (and in the tooltip), for anyone who missed the notification. It goes away when you dismiss that version or update.
 - Settings → Updates shows the running version.
+- Settings and About have a round Back arrow in the top right corner (like the gear and "?" on the main window), and the Back button at the bottom sits on the right, where a dialog's confirm and cancel buttons usually are.
 - **Show window** now raises a window buried behind others on Wayland (it opens a fresh window, since a tray click cannot give focus).
 
 ### Changed
