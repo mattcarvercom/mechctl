@@ -101,7 +101,7 @@ impl Power {
             Power::Ppd(c) => {
                 let p = ppd_proxy(c).map_err(|e| format!("power-profiles-daemon: {e}"))?;
                 p.set_property("ActiveProfile", name.to_string())
-                    .map_err(|e| format!("power-profiles-daemon: {e}"))
+                    .map_err(|e| explain_ppd_error(&e.to_string()))
             }
             Power::Sysfs => {
                 let sys = ppd_to_sysfs(name, &sysfs_choices()).ok_or("profile not supported by this platform")?;
@@ -112,8 +112,30 @@ impl Power {
     }
 }
 
+/// power-profiles-daemon's own wording, except for the one failure users can act on: it cannot switch a profile on
+/// while CPU boost is off (the BIOS can disable it, and so can a udev rule or a tool such as TLP), and says only
+/// "Error writing .../boost: Invalid argument".
+fn explain_ppd_error(raw: &str) -> String {
+    if raw.contains("/boost") && raw.contains("Invalid argument") {
+        "CPU boost is switched off, so this profile cannot be turned on. The BIOS can disable boost, and so can a udev rule or a \
+         tool such as TLP that turns it off on battery; switch it on and try again (power-profiles-daemon: it could not write the CPU's boost setting)."
+            .to_string()
+    } else {
+        format!("power-profiles-daemon: {raw}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_boost_write_failure_is_explained_and_other_errors_pass_through() {
+        let raw =
+            "Failed to activate CPU driver 'amd_pstate': Error writing '/sys/devices/system/cpu/cpufreq/policy11/boost': Invalid argument";
+        let msg = super::explain_ppd_error(raw);
+        assert!(msg.starts_with("CPU boost is switched off"), "{msg}");
+        assert_eq!(super::explain_ppd_error("something else"), "power-profiles-daemon: something else");
+    }
+
     use super::*;
 
     #[test]
