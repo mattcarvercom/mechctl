@@ -9,6 +9,12 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
+### Fixed
+
+- Setting Performance (or any profile) while CPU boost is switched off no longer shows power-profiles-daemon's raw "Error writing .../boost: Invalid argument". The message now says CPU boost is switched off and what usually does that (the BIOS, a udev rule, or a tool such as TLP). Found when a rule that turned boost off on battery made Performance fail.
+
 ## [0.2.1] - 2026-12-23
 
 ### Fixed
