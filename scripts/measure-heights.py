@@ -7,8 +7,8 @@ content. Needs Pillow (`pip install pillow`, or any python that has it), a built
 (or pass the binary), and a display (it opens real windows for a few seconds each; run it when you are not using
 the screen).
 
-  scripts/measure-heights.py [--bin PATH] [--only update] [LANG ...]
-      (default: every language that has a locales/<lang>.json; `--only update` measures just the update card, much faster)
+  scripts/measure-heights.py [--bin PATH] [--only update|settings] [LANG ...]
+      (default: every language that has a locales/<lang>.json; `--only update` measures just the update card, `--only settings` just the Settings page; both much faster)
 """
 import json, pathlib, subprocess, sys, tempfile
 from PIL import Image
@@ -75,6 +75,8 @@ def main():
         for key, (flags, width) in SCREENS.items():
             if only == "update" and key not in ("main_ready", "main_ready_update"):
                 continue
+            if only == "settings" and key != "settings_login":
+                continue
             png = tmp / f"{lang}-{key}.png"
             subprocess.run(
                 [str(binary), "--screenshot", str(png), "--shot-delay", "3", "--shot-pad", "240", "--lang", lang, *flags],
@@ -88,6 +90,10 @@ def main():
         if only == "update":
             out.setdefault(lang, {})["update_card"] = r(res["main_ready_update"] - res["main_ready"])
             print(lang, "update_card", out[lang]["update_card"])
+            continue
+        if only == "settings":
+            out.setdefault(lang, {})["settings_login"] = r(res["settings_login"])
+            print(lang, "settings_login", out[lang]["settings_login"])
             continue
         h = {
             "main_ready": r(res["main_ready"]),

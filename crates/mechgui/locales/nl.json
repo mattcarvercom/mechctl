@@ -165,5 +165,12 @@
   "Download failed: {error}": "Downloaden mislukt: {error}",
   "the download is larger than expected": "de download is groter dan verwacht",
   "The release has no checksum list (SHA256SUMS), so the download cannot be checked and was not installed.": "De release heeft geen checksumlijst (SHA256SUMS), dus de download kan niet worden gecontroleerd en is niet geïnstalleerd.",
-  "The checksum list has no entry for {name}.": "De checksumlijst bevat geen vermelding voor {name}."
+  "The checksum list has no entry for {name}.": "De checksumlijst bevat geen vermelding voor {name}.",
+  "mechctl {v} is available": "mechctl {v} is beschikbaar",
+  "You have {cur}. Open mechctl's Settings to update.": "Je hebt {cur}. Open de Instellingen van mechctl om bij te werken.",
+  "{name} is running hot": "{name} wordt erg heet",
+  "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} zit op {temp} °C, boven je waarschuwingsniveau van {limit} °C. Controleer de ventilatieopeningen of zet de ventilatoren op Max.",
+  "Shows a desktop notification, once, when a newer version of mechctl is found.": "Toont één keer een bureaubladmelding wanneer er een nieuwere versie van mechctl wordt gevonden.",
+  "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "Toont een bureaubladmelding wanneer de CPU, GPU of SSD ongeveer 20 seconden boven het ingestelde niveau blijft. De melding verschijnt één keer en wacht dan tot de temperatuur ruim onder het niveau is gezakt, en komt nooit vaker dan eens per 10 minuten. Standaard uit: een laptop onder belasting is vaak met opzet warm.",
+  "Notifications": "Meldingen"
 }

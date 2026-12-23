@@ -11,6 +11,15 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ### Added
 
+- **Notifications** (Settings → Notifications): a desktop notification, once per version, when an update is found (on by default), and an optional temperature alert for the CPU, GPU and SSD with a level you set for each (off by default). An alert needs the reading to stay above its level for about 20 seconds, then waits for a real cool-down and at least 10 minutes. Sent through the standard `org.freedesktop.Notifications` D-Bus service.
+- Settings → Updates shows the running version.
+- **Show window** now raises a window buried behind others on Wayland (it opens a fresh window, since a tray click cannot give focus).
+
+### Fixed
+
+- The Updates and Closing button rows wrap instead of being cut off in long languages (French "Mensuel", "Quitter").
+- The in-app updater: `install.sh` has a full PATH under pkexec, so a good install no longer reports "could not install".
+
 - **Install update**: the "Update available" card (and Settings → Updates) downloads the release file that fits how this copy was installed, checks it against the release's `SHA256SUMS` (a mismatch deletes it), asks for your password and installs it through the new `mechctl self-update` (which copies the file somewhere only root can reach while hashing it, so it installs exactly what was checked), then offers **Restart now**. Tarball installs under `/usr/local`, dpkg-owned (`apt-get`) and rpm-owned with dnf are supported; pacman/AUR installs are left to pacman. `packaging/install.sh` gained `--system-only` and works without `sudo` when run as root. Developers can point the check at a local server with `MECHGUI_UPDATE_API=http://127.0.0.1:PORT/latest.json`.
 - Translations: English and 19 languages (the Chinese ones and Synology DSM's set), machine-made, with a Language setting (Automatic follows the system language, English when it is not one we have). The window, the tray menu, tooltips and messages are translated; a missing translation falls back to English. Window heights are measured per language (`scripts/measure-heights.py`).
 - Warnings, errors and notices carry an icon (a triangle for warnings, a cross in a circle for errors, an "i" for information) so they stand out from plain labels.

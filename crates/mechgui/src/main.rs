@@ -5,6 +5,7 @@ mod i18n;
 mod backend;
 mod health;
 mod icon;
+mod notify;
 mod settings;
 mod update;
 
@@ -488,6 +489,8 @@ struct App {
     size: iced::Size,
     /// Whether the open window was sized with room for the update card.
     reserved_update: bool,
+    /// One per temperature in `TEMPS`: decides when a reading is worth a notification.
+    heat: [notify::HeatWatch; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,6 +541,12 @@ enum Message {
     CloseWindow,
     SetRange(u32),
     SetUpdateCheck(UpdateCheck),
+    SetNotifyUpdates(bool),
+    SetNotifyTemps(bool),
+    /// Raise (+) or lower (-) the alert level of temperature `.0` in `TEMPS` by `.1` degrees.
+    NudgeLimit(usize, i32),
+    /// A notification was handed to the desktop (or could not be).
+    Notified,
     /// Escape: back from About or Settings.
     Escape,
     /// Hourly: check for a release if the chosen interval has passed.
@@ -609,7 +618,7 @@ fn height_for(page: Page, setup: &Setup, untested: bool, update_card: bool, logi
             }
         }
         // measured with the "Tray at login" row; it is one line (44 px) tall
-        Page::Settings => tuned("settings_login", 484.0) - if login { 0.0 } else { 44.0 },
+        Page::Settings => tuned("settings_login", 758.0) - if login { 0.0 } else { 44.0 },
         Page::Main => match setup {
             Setup::Ready => {
                 tuned("main_ready", 718.0)
@@ -892,6 +901,7 @@ fn boot() -> (App, Task<Message>) {
         demo: arg_value("--demo-setup").and_then(|n| demo_setup(&n)),
         size: iced::Size::new(0.0, 0.0),
         reserved_update: false,
+        heat: Default::default(),
         how: None,
         progress: Progress::Idle,
     };
@@ -1208,6 +1218,67 @@ impl App {
         blocking(|| update::fetch_latest(update::REPO, VERSION)).map(Message::UpdateChecked)
     }
 
+    /// No notifications while posing for a screenshot or showing a demo state.
+    fn quiet(&self) -> bool {
+        self.demo.is_some() || arg_value("--screenshot").is_some()
+    }
+
+    /// Tell the user once about each new release.
+    fn announce_update(&mut self) -> Task<Message> {
+        let update::State::Available(r) = &self.update else {
+            return Task::none();
+        };
+        if !self.settings.notify_updates
+            || self.quiet()
+            || r.version == self.settings.notified_version
+            || r.version == self.settings.dismissed_version
+        {
+            return Task::none();
+        }
+        self.settings.notified_version = r.version.clone();
+        self.settings.save();
+        let title = t!("mechctl {v} is available", v = r.version);
+        let body = t!("You have {cur}. Open mechctl's Settings to update.", cur = VERSION);
+        blocking(move || {
+            if let Err(e) = notify::send(&title, &body, false) {
+                eprintln!("mechgui: cannot show a notification: {e}");
+            }
+        })
+        .map(|_| Message::Notified)
+    }
+
+    /// Notify when a temperature has stayed above its level.
+    fn check_heat(&mut self) -> Task<Message> {
+        if !self.settings.notify_temps || self.quiet() || self.busy {
+            return Task::none();
+        }
+        let now = update::now_secs();
+        let readings = temps_now(&self.status);
+        let mut tasks = Vec::new();
+        for (k, reading) in readings.into_iter().enumerate() {
+            let limit = self.settings.temp_limits[k];
+            if self.heat[k].step(reading, limit as f32, now) {
+                let name = i18n::tr(TEMPS[k].0);
+                let title = t!("{name} is running hot", name = name);
+                let body = t!(
+                    "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.",
+                    name = name,
+                    temp = reading.unwrap_or(0.0).round() as i32,
+                    limit = limit
+                );
+                tasks.push(
+                    blocking(move || {
+                        if let Err(e) = notify::send(&title, &body, true) {
+                            eprintln!("mechgui: cannot show a notification: {e}");
+                        }
+                    })
+                    .map(|_| Message::Notified),
+                );
+            }
+        }
+        Task::batch(tasks)
+    }
+
     fn handle(&mut self, m: Message) -> Task<Message> {
         match m {
             Message::Tick => {
@@ -1222,7 +1293,7 @@ impl App {
                     self.record();
                     self.sync_tray();
                 }
-                self.check_health()
+                Task::batch([self.check_heat(), self.check_health()])
             }
             Message::Probed(found) => {
                 self.probing = false;
@@ -1369,8 +1440,26 @@ impl App {
                     Ok(_) => update::State::UpToDate,
                     Err(e) => update::State::Failed(e),
                 };
+                self.announce_update()
+            }
+            Message::SetNotifyUpdates(on) => {
+                self.settings.notify_updates = on;
+                self.settings.save();
                 Task::none()
             }
+            Message::SetNotifyTemps(on) => {
+                self.settings.notify_temps = on;
+                self.settings.save();
+                Task::none()
+            }
+            Message::NudgeLimit(k, by) => {
+                if let Some(l) = self.settings.temp_limits.get_mut(k) {
+                    *l = l.saturating_add_signed(by).clamp(notify::LIMIT_MIN, notify::LIMIT_MAX);
+                    self.settings.save();
+                }
+                Task::none()
+            }
+            Message::Notified => Task::none(),
             Message::InstallDetected(how) => {
                 self.how = Some(how);
                 Task::none()
@@ -1887,7 +1976,7 @@ impl App {
             // the running version, so Settings answers "am I current?" without opening About
             Some(t!("Version {v}", v = VERSION)),
             column![
-                control_row_tip(&t!("Check"), None, freq.into()),
+                control_row_tip(&t!("Check"), None, freq.wrap().into()),
                 text(status).size(13).color(MUTED),
                 actions
             ]
@@ -1905,6 +1994,7 @@ impl App {
                     seg_button(&t!("Quit"), !s.keep_in_tray, Message::SetKeepInTray(false)),
                 ]
                 .spacing(8)
+                .wrap()
                 .into()
             ),
             control_row_tip(
@@ -1944,12 +2034,59 @@ impl App {
             ));
         }
 
+        let on_off = |on: bool, msg: fn(bool) -> Message| -> Element<'_, Message> {
+            row![seg_button(&t!("On"), on, msg(true)), seg_button(&t!("Off"), !on, msg(false)),]
+                .spacing(8)
+                .into()
+        };
+        let mut alerts = column![
+            control_row_tip(
+                &t!("Updates"),
+                Some(&t!("Shows a desktop notification, once, when a newer version of mechctl is found.")),
+                on_off(s.notify_updates, Message::SetNotifyUpdates)
+            ),
+            control_row_tip(
+                &t!("Temperatures"),
+                Some(&t!("Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.")),
+                on_off(s.notify_temps, Message::SetNotifyTemps)
+            ),
+        ]
+        .spacing(10);
+        for (k, (name, ..)) in TEMPS.iter().enumerate() {
+            let step = |label: &str, by: i32| {
+                let b = button(text(label.to_string()).font(SEMI).size(14))
+                    .padding([8, 14])
+                    .style(seg_style(false));
+                if s.notify_temps {
+                    b.on_press(Message::NudgeLimit(k, by))
+                } else {
+                    b
+                }
+            };
+            let color = if s.notify_temps { TEXT } else { MUTED };
+            alerts = alerts.push(control_row_tip(
+                &i18n::tr(name),
+                None,
+                row![
+                    step("-", -5),
+                    container(text(format!("{} °C", s.temp_limits[k])).size(14).color(color))
+                        .width(Length::Fixed(64.0))
+                        .align_x(Alignment::Center),
+                    step("+", 5),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+            ));
+        }
+
         let mut body: Column<Message> = column![text(t!("Settings")).font(BOLD).size(22)].spacing(12).padding(16);
         if let Some(e) = &self.error {
             body = body.push(error_row(e, self.error_cmd.as_deref()));
         }
         body = body
             .push(updates)
+            .push(card(&t!("Notifications"), alerts.into()))
             .push(card(&t!("Window"), window.into()))
             .push(plain_button(&t!("Back"), Message::ShowPage(Page::Main)));
         container(scrollable(body))
@@ -2950,6 +3087,32 @@ fn main() -> iced::Result {
     }
     if let Some(p) = arg_value("--dump-app-icon") {
         dump_app_icon(&p).expect("write app icon");
+        return Ok(());
+    }
+    // developer switch: show one of each notification and exit (to see them on this desktop)
+    if args.iter().any(|a| a == "--test-notify") {
+        for (summary, body, urgent) in [
+            (
+                t!("mechctl {v} is available", v = "9.9.9"),
+                t!("You have {cur}. Open mechctl's Settings to update.", cur = VERSION),
+                false,
+            ),
+            (
+                t!("{name} is running hot", name = "CPU"),
+                t!(
+                    "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.",
+                    name = "CPU",
+                    temp = 96,
+                    limit = 90
+                ),
+                true,
+            ),
+        ] {
+            println!(
+                "{summary}: {}",
+                notify::send(&summary, &body, urgent).map_or_else(|e| e, |_| "sent".into())
+            );
+        }
         return Ok(());
     }
     if arg_value("--screenshot").is_none() {

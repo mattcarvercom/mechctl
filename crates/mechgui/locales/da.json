@@ -165,5 +165,12 @@
   "Download failed: {error}": "Download mislykkedes: {error}",
   "the download is larger than expected": "downloaden er større end forventet",
   "The release has no checksum list (SHA256SUMS), so the download cannot be checked and was not installed.": "Udgivelsen har ingen liste over kontrolsummer (SHA256SUMS), så downloaden kan ikke kontrolleres og blev ikke installeret.",
-  "The checksum list has no entry for {name}.": "Kontrolsumlisten har ingen post for {name}."
+  "The checksum list has no entry for {name}.": "Kontrolsumlisten har ingen post for {name}.",
+  "mechctl {v} is available": "mechctl {v} er tilgængelig",
+  "You have {cur}. Open mechctl's Settings to update.": "Du har {cur}. Åbn Indstillinger i mechctl for at opdatere.",
+  "{name} is running hot": "{name} kører varmt",
+  "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} er på {temp} °C, over din alarmgrænse på {limit} °C. Tjek ventilationsåbningerne, eller sæt blæserne til Max.",
+  "Shows a desktop notification, once, when a newer version of mechctl is found.": "Viser én gang en skrivebordsnotifikation, når der findes en nyere version af mechctl.",
+  "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "Viser en skrivebordsnotifikation, når CPU, GPU eller SSD holder sig over sin grænse i cirka 20 sekunder. Den melder sig kun én gang og venter, til temperaturen er faldet godt under grænsen, og aldrig oftere end hvert 10. minut. Slået fra, medmindre du slår den til: en bærbar under belastning er ofte varm med vilje.",
+  "Notifications": "Notifikationer"
 }

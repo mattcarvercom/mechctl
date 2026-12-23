@@ -165,5 +165,12 @@
   "Download failed: {error}": "Pobieranie nie powiodło się: {error}",
   "the download is larger than expected": "pobrany plik jest większy, niż oczekiwano",
   "The release has no checksum list (SHA256SUMS), so the download cannot be checked and was not installed.": "Wydanie nie zawiera listy sum kontrolnych (SHA256SUMS), więc pobranego pliku nie można sprawdzić i nie został zainstalowany.",
-  "The checksum list has no entry for {name}.": "Lista sum kontrolnych nie zawiera wpisu dla {name}."
+  "The checksum list has no entry for {name}.": "Lista sum kontrolnych nie zawiera wpisu dla {name}.",
+  "mechctl {v} is available": "mechctl {v} jest dostępny",
+  "You have {cur}. Open mechctl's Settings to update.": "Masz wersję {cur}. Otwórz Ustawienia mechctl, aby zaktualizować.",
+  "{name} is running hot": "{name} się przegrzewa",
+  "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} ma {temp} °C, powyżej ustawionego progu alertu {limit} °C. Sprawdź otwory wentylacyjne lub ustaw wentylatory na Max.",
+  "Shows a desktop notification, once, when a newer version of mechctl is found.": "Pokazuje jednorazowe powiadomienie na pulpicie, gdy zostanie znaleziona nowsza wersja mechctl.",
+  "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "Pokazuje powiadomienie na pulpicie, gdy CPU, GPU lub SSD przez około 20 sekund przekracza swój próg. Powiadamia raz, po czym czeka, aż temperatura spadnie wyraźnie poniżej progu, i nigdy częściej niż raz na 10 minut. Domyślnie wyłączone: obciążony laptop często jest gorący celowo.",
+  "Notifications": "Powiadomienia"
 }

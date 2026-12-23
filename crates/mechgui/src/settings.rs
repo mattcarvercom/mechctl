@@ -57,6 +57,13 @@ pub struct Settings {
     pub window_pos: Option<(f32, f32)>,
     /// `auto` (follow the system) or a language code from `i18n::LANGS`.
     pub language: String,
+    /// Show a desktop notification when a new version is found.
+    pub notify_updates: bool,
+    /// Show one when the CPU, GPU or SSD stays hotter than its level in `temp_limits` (°C, in that order).
+    pub notify_temps: bool,
+    pub temp_limits: [u32; 3],
+    /// The release the update notification was last shown for, so each version is announced once.
+    pub notified_version: String,
 }
 
 impl Default for Settings {
@@ -70,6 +77,10 @@ impl Default for Settings {
             chart_range_secs: 120,
             window_pos: None,
             language: crate::i18n::AUTO.to_string(),
+            notify_updates: true,
+            notify_temps: false,
+            temp_limits: crate::notify::DEFAULT_LIMITS,
+            notified_version: String::new(),
         }
     }
 }
@@ -79,6 +90,9 @@ impl Settings {
     fn sanitized(mut self) -> Self {
         if !CHART_RANGES.contains(&self.chart_range_secs) {
             self.chart_range_secs = 120;
+        }
+        for l in &mut self.temp_limits {
+            *l = (*l).clamp(crate::notify::LIMIT_MIN, crate::notify::LIMIT_MAX);
         }
         self
     }
@@ -142,6 +156,10 @@ mod tests {
             chart_range_secs: 600,
             window_pos: Some((120.0, 80.0)),
             language: "zh-CN".into(),
+            notify_updates: false,
+            notify_temps: true,
+            temp_limits: [95, 80, 60],
+            notified_version: "0.2.0".into(),
         };
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p), s);
@@ -167,6 +185,17 @@ mod tests {
         assert!(s.always_on_top);
         assert_eq!(s.chart_range_secs, 120);
         assert!(s.keep_in_tray);
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn alert_levels_are_clamped_and_notifications_default_sensibly() {
+        let d = Settings::default();
+        assert!(d.notify_updates && !d.notify_temps, "update notices on, temperature alerts opt-in");
+        let p = tmp("limits");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, r#"{"temp_limits": [5, 90, 999]}"#).unwrap();
+        assert_eq!(Settings::load_from(&p).temp_limits, [40, 90, 110]);
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 

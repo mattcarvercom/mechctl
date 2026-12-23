@@ -165,5 +165,12 @@
   "Download failed: {error}": "Stahování se nezdařilo: {error}",
   "the download is larger than expected": "stažený soubor je větší, než se očekávalo",
   "The release has no checksum list (SHA256SUMS), so the download cannot be checked and was not installed.": "Vydání neobsahuje seznam kontrolních součtů (SHA256SUMS), stažený soubor proto nelze ověřit a nebyl nainstalován.",
-  "The checksum list has no entry for {name}.": "Seznam kontrolních součtů neobsahuje položku pro {name}."
+  "The checksum list has no entry for {name}.": "Seznam kontrolních součtů neobsahuje položku pro {name}.",
+  "mechctl {v} is available": "mechctl {v} je k dispozici",
+  "You have {cur}. Open mechctl's Settings to update.": "Máte verzi {cur}. Aktualizujte v Nastavení mechctl.",
+  "{name} is running hot": "{name} je přehřátý",
+  "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} má {temp} °C, což je nad vaší hranicí upozornění {limit} °C. Zkontrolujte větrací otvory nebo nastavte ventilátory na Max.",
+  "Shows a desktop notification, once, when a newer version of mechctl is found.": "Jednou zobrazí oznámení na ploše, když je nalezena novější verze mechctl.",
+  "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "Zobrazí oznámení na ploše, když CPU, GPU nebo SSD zůstane asi 20 sekund nad svou hranicí. Ozve se jednou, pak počká, až teplota výrazně klesne pod hranici, a nikdy ne častěji než jednou za 10 minut. Ve výchozím stavu je vypnuto: notebook při zátěži je často horký záměrně.",
+  "Notifications": "Oznámení"
 }

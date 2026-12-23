@@ -165,5 +165,12 @@
   "Download failed: {error}": "A transferência falhou: {error}",
   "the download is larger than expected": "a transferência é maior do que o esperado",
   "The release has no checksum list (SHA256SUMS), so the download cannot be checked and was not installed.": "A versão não tem lista de somas de verificação (SHA256SUMS), pelo que a transferência não pôde ser verificada e não foi instalada.",
-  "The checksum list has no entry for {name}.": "A lista de somas de verificação não tem entrada para {name}."
+  "The checksum list has no entry for {name}.": "A lista de somas de verificação não tem entrada para {name}.",
+  "mechctl {v} is available": "mechctl {v} está disponível",
+  "You have {cur}. Open mechctl's Settings to update.": "Tem a {cur}. Abra as Definições do mechctl para atualizar.",
+  "{name} is running hot": "{name} está a sobreaquecer",
+  "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} está a {temp} °C, acima do seu nível de alerta de {limit} °C. Verifique as saídas de ar ou defina as ventoinhas para Max.",
+  "Shows a desktop notification, once, when a newer version of mechctl is found.": "Mostra uma notificação no ambiente de trabalho, uma única vez, quando é encontrada uma versão mais recente do mechctl.",
+  "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "Mostra uma notificação no ambiente de trabalho quando o CPU, o GPU ou o SSD fica acima do seu nível durante cerca de 20 segundos. Avisa uma vez e depois espera que a temperatura desça bem abaixo do nível, e nunca mais de uma vez a cada 10 minutos. Desativado por predefinição: um portátil sob carga está muitas vezes quente de propósito.",
+  "Notifications": "Notificações"
 }

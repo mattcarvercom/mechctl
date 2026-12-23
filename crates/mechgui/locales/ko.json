@@ -165,5 +165,12 @@
   "Download failed: {error}": "내려받기 실패: {error}",
   "the download is larger than expected": "내려받은 파일이 예상보다 큽니다",
   "The release has no checksum list (SHA256SUMS), so the download cannot be checked and was not installed.": "릴리스에 체크섬 목록(SHA256SUMS)이 없어 내려받은 파일을 검증할 수 없으므로 설치하지 않았습니다.",
-  "The checksum list has no entry for {name}.": "체크섬 목록에 {name} 항목이 없습니다."
+  "The checksum list has no entry for {name}.": "체크섬 목록에 {name} 항목이 없습니다.",
+  "mechctl {v} is available": "mechctl {v} 사용 가능",
+  "You have {cur}. Open mechctl's Settings to update.": "현재 버전은 {cur}입니다. mechctl 설정을 열어 업데이트하세요.",
+  "{name} is running hot": "{name} 온도가 높습니다",
+  "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name}이(가) {temp} °C로, 경고 수준인 {limit} °C를 넘었습니다. 통풍구를 확인하거나 팬을 최대로 설정하세요.",
+  "Shows a desktop notification, once, when a newer version of mechctl is found.": "mechctl의 새 버전이 발견되면 데스크톱 알림을 한 번 표시합니다.",
+  "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "CPU, GPU 또는 SSD가 약 20초 동안 기준 수준을 넘으면 데스크톱 알림을 표시합니다. 한 번만 알린 뒤 온도가 기준보다 충분히 내려갈 때까지 기다리며, 10분에 한 번 넘게 알리지 않습니다. 켜지 않으면 꺼져 있습니다. 부하가 걸린 노트북은 일부러 뜨거운 경우가 많습니다.",
+  "Notifications": "알림"
 }
