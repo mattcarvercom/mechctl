@@ -204,8 +204,8 @@ pushed: it refuses a tag that does not match the Cargo version, runs the checks,
 checksum-verified nfpm) and attaches them with their checksums and `SHA256SUMS` to a GitHub release. It builds on Ubuntu 22.04 so the binaries run on older glibc.
 After the release is up, `scripts/aur-update.sh 0.2.0` fills the version and checksums into `packaging/arch/mechctl` and `packaging/arch/mechctl-bin` (the two AUR
 `PKGBUILD`s), which are then pushed to the AUR by hand.
-**These workflows are written but have not run yet**: the project has not been published yet, and they have only been
-syntax-checked, not run on GitHub Actions. Expect to fix a detail or two on the first run.
+The CI and release workflows have run on GitHub for `v0.2.0` (the tarball, `.deb`, `.rpm` and `SHA256SUMS` were built and attached). What is **not** tested yet: installing
+the `.deb` and `.rpm` on Debian/Ubuntu and Fedora (their install and removal scripts have never run on those systems), and `scripts/aur-update.sh` with the AUR packages.
 
 ## Why only Auto and Max
 

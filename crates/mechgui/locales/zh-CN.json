@@ -50,7 +50,7 @@
   "Check now": "立即检查",
   "View release": "查看发布页面",
   "Updates": "更新",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "查看 GitHub 公开的发布页面是否有新版本。不会发送任何关于你或这台笔记本的信息。更新需通过你的软件包管理器安装，或下载发布版本。",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "查看 GitHub 公开的发布页面是否有新版本。不会发送任何关于你或这台笔记本的信息。发现新版本后，“安装更新”会下载它，用随发布版本一起公布的校验和进行验证，并在你输入密码后安装。通过 pacman 等软件包管理器安装的版本则改由其更新。",
   "Check": "检查频率",
   "Language": "语言",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "“自动”会跟随系统设置的语言；如果系统语言不在列表中，则使用英语。翻译由机器生成；如果某处文字读起来不对，请以英文为准。",

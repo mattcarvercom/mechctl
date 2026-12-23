@@ -50,7 +50,7 @@
   "Check now": "Şimdi denetle",
   "View release": "Sürümü görüntüle",
   "Updates": "Güncellemeler",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "Daha yeni bir sürüm için GitHub'ın herkese açık sürüm sayfasına bakar. Kullanıcı veya bu dizüstü bilgisayar hakkında hiçbir bilgi gönderilmez. Güncelleme, paket yöneticisi üzerinden ya da sürüm indirilerek kurulur.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "Daha yeni bir sürüm için GitHub'ın herkese açık sürüm sayfasına bakar. Kullanıcı veya bu dizüstü bilgisayar hakkında hiçbir bilgi gönderilmez. Bir sürüm bulunduğunda Güncellemeyi kur onu indirir, sürümle birlikte yayımlanan sağlama toplamıyla denetler ve parolanızı girdikten sonra kurar. pacman gibi bir paket yöneticisiyle kurulmuş bir kopya ise bunun yerine o yöneticiyle güncellenir.",
   "Check": "Denetle",
   "Language": "Dil",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "Otomatik, sistemin diline uyar; sistem dili bunlardan biri değilse İngilizce kullanılır. Çeviriler makine çevirisidir; bir metin yanlış görünürse esas alınacak dil her zaman İngilizcedir.",

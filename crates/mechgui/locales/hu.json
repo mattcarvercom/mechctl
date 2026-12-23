@@ -50,7 +50,7 @@
   "Check now": "Ellenőrzés most",
   "View release": "Kiadás megtekintése",
   "Updates": "Frissítések",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "Újabb verziót keres a GitHub nyilvános kiadási oldalán. Sem a felhasználóról, sem erről a laptopról nem kerül adat elküldésre. A frissítés telepítése a csomagkezelőn keresztül, vagy a kiadás letöltésével történik.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "Újabb verziót keres a GitHub nyilvános kiadási oldalán. Sem a felhasználóról, sem erről a laptopról nem kerül adat elküldésre. Ha talál ilyet, a(z) Frissítés telepítése letölti, ellenőrzi a kiadással közzétett ellenőrző összeggel, és a jelszavad megadása után telepíti. A csomagkezelővel (például pacmannel) telepített példányt ehelyett az frissíti.",
   "Check": "Ellenőrzés",
   "Language": "Nyelv",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "Az Automatikus a rendszer nyelvét követi, és angolt használ, ha az nem szerepel ezek között. A fordítások gépiek; ha egy szöveg hibásnak tűnik, az angol az irányadó.",

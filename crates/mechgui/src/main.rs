@@ -2003,7 +2003,7 @@ impl App {
         let updates = card_info_end(
             &t!("Updates"),
             &t!(
-                "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release."
+                "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead."
             ),
             // the running version, so Settings answers "am I current?" without opening About
             Some(t!("Version {v}", v = VERSION)),

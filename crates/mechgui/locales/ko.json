@@ -50,7 +50,7 @@
   "Check now": "지금 확인",
   "View release": "릴리스 보기",
   "Updates": "업데이트",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "GitHub의 공개 릴리스 페이지에서 새 버전을 확인합니다. 사용자나 이 노트북에 대한 정보는 전송되지 않습니다. 업데이트 설치는 패키지 관리자를 통하거나 릴리스를 내려받아 진행합니다.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "GitHub의 공개 릴리스 페이지에서 새 버전을 확인합니다. 사용자나 이 노트북에 대한 정보는 전송되지 않습니다. 새 버전이 발견되면 업데이트 설치이(가) 이를 내려받아 릴리스와 함께 게시된 체크섬으로 확인하고, 비밀번호를 입력하면 설치합니다. pacman 같은 패키지 관리자로 설치한 경우에는 대신 해당 관리자가 업데이트합니다.",
   "Check": "확인",
   "Language": "언어",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "자동은 시스템에 설정된 언어를 따르며, 이 목록에 없으면 영어를 사용합니다. 번역은 기계 번역이므로 어색한 문장이 있으면 영어 원문을 기준으로 합니다.",

@@ -50,7 +50,7 @@
   "Check now": "Vérifier",
   "View release": "Voir la version",
   "Updates": "Mises à jour",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "Consulte la page publique des versions sur GitHub pour trouver une version plus récente. Aucune donnée sur l'utilisateur ou l'ordinateur n'est envoyée. L'installation d'une mise à jour se fait via le gestionnaire de paquets ou en téléchargeant la version.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "Consulte la page publique des versions sur GitHub pour trouver une version plus récente. Aucune donnée sur l'utilisateur ou l'ordinateur n'est envoyée. Si une version est trouvée, Installer la mise à jour la télécharge, la vérifie avec la somme de contrôle publiée avec la version et l'installe après la saisie de votre mot de passe. Une copie installée par un gestionnaire de paquets comme pacman est plutôt mise à jour par celui-ci.",
   "Check": "Vérifier",
   "Language": "Langue",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "« Automatique » suit la langue du système et utilise l'anglais si celle-ci n'est pas disponible. Les traductions sont automatiques ; en cas de doute, l'anglais fait toujours référence.",

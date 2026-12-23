@@ -50,7 +50,7 @@
   "Check now": "Kontrollera nu",
   "View release": "Visa version",
   "Updates": "Uppdateringar",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "Söker efter en nyare version på GitHubs publika sida för utgåvor. Ingen information om dig eller den här datorn skickas. Uppdateringar installeras via pakethanteraren eller genom att ladda ner utgåvan.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "Söker efter en nyare version på GitHubs publika sida för utgåvor. Ingen information om dig eller den här datorn skickas. När en hittas laddar Installera uppdatering ner den, kontrollerar den mot kontrollsumman som publicerats med utgåvan och installerar den efter att du har angett ditt lösenord. En kopia som installerats med en pakethanterare som pacman uppdateras i stället av den.",
   "Check": "Kontrollera",
   "Language": "Språk",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "Automatiskt följer systemets språk och använder engelska om det inte finns bland dessa. Översättningarna är maskingjorda; om en text låter fel gäller alltid den engelska.",

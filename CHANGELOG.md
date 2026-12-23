@@ -9,6 +9,12 @@ report `<version>+g<hash>` (see `crates/mech-core/build.rs`).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+### Fixed
+
+- The "?" next to Updates in Settings still said updates are installed through the package manager or by downloading the release. It now describes Install update (download, checksum check, password, install) and says that a package-manager install is updated by the package manager.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

@@ -50,7 +50,7 @@
   "Check now": "Nu controleren",
   "View release": "Release bekijken",
   "Updates": "Updates",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "Controleert de openbare releasepagina van GitHub op een nieuwere versie. Er worden geen gegevens over de gebruiker of deze laptop verzonden. Een update wordt geïnstalleerd via de pakketbeheerder of door de release te downloaden.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "Controleert de openbare releasepagina van GitHub op een nieuwere versie. Er worden geen gegevens over de gebruiker of deze laptop verzonden. Als er een wordt gevonden, downloadt Update installeren deze, controleert hem aan de hand van de checksum die met de release is gepubliceerd en installeert hem nadat u uw wachtwoord hebt ingevoerd. Een kopie die met een pakketbeheerder zoals pacman is geïnstalleerd, wordt in plaats daarvan daarmee bijgewerkt.",
   "Check": "Controleren",
   "Language": "Taal",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "Automatisch volgt de systeemtaal en gebruikt Engels als die er niet bij zit. De vertalingen zijn machinaal gemaakt; als een tekst niet klopt, is het Engels altijd leidend.",

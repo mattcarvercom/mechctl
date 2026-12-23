@@ -50,7 +50,7 @@
   "Check now": "Проверить",
   "View release": "Открыть релиз",
   "Updates": "Обновления",
-  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. Installing an update is done through your package manager, or by downloading the release.": "Проверяет наличие новой версии на публичной странице релизов GitHub. Никакие данные о пользователе или ноутбуке не отправляются. Обновление устанавливается через менеджер пакетов или загрузкой релиза.",
+  "Looks at GitHub's public release page for a newer version. Nothing about you or this laptop is sent. When one is found, Install update downloads it, checks it against the checksum published with the release, and installs it after you enter your password. A copy installed by a package manager such as pacman is updated by that instead.": "Проверяет наличие новой версии на публичной странице релизов GitHub. Никакие данные о пользователе или ноутбуке не отправляются. Если новая версия найдена, Установить обновление загружает её, проверяет по контрольной сумме, опубликованной вместе с релизом, и устанавливает после ввода пароля. Копия, установленная менеджером пакетов, например pacman, обновляется им.",
   "Check": "Проверить",
   "Language": "Язык",
   "Automatic follows the language your system is set to, and uses English if that is not one of these. The translations are machine-made; if a text reads wrong, English is always the reference.": "Автоматический режим использует язык системы, а если он не поддерживается, — английский. Переводы выполнены машинно; если текст выглядит неверно, ориентируйтесь на английский оригинал.",
