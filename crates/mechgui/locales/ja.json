@@ -172,5 +172,6 @@
   "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} が {temp} °C で、警告レベルの {limit} °C を超えています。通気口を確認するか、ファンを最大に設定してください。",
   "Shows a desktop notification, once, when a newer version of mechctl is found.": "mechctl の新しいバージョンが見つかったときに、デスクトップ通知を 1 回表示します。",
   "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "CPU、GPU、SSD が約 20 秒間レベルを超え続けると、デスクトップ通知を表示します。通知は 1 回のみで、温度がレベルを十分に下回るまで待機し、10 分に 1 回を超えて通知することはありません。オンにしない限り無効です。負荷がかかったノート PC は意図的に高温になることがよくあります。",
-  "Notifications": "通知"
+  "Notifications": "通知",
+  "Update available: {v}. Open to install": "アップデートあり: {v}。開いてインストール"
 }

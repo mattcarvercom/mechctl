@@ -221,6 +221,8 @@ fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Task<T
 
 struct MechTray {
     status: Status,
+    /// A newer release the user has not dismissed: the icon gets a dot and the menu a line about it.
+    update: Option<String>,
 }
 
 fn rpm_line(st: &Status) -> String {
@@ -271,17 +273,26 @@ impl ksni::Tray for MechTray {
         let (bg, level) = (icon::power_color(power), icon::power_level(power));
         [22u32, 32, 48, 64]
             .iter()
-            .map(|&s| ksni::Icon {
-                width: s as i32,
-                height: s as i32,
-                data: icon::render(s, letter, bg, level),
+            .map(|&s| {
+                let mut data = icon::render(s, letter, bg, level);
+                if self.update.is_some() {
+                    icon::badge(s, &mut data);
+                }
+                ksni::Icon {
+                    width: s as i32,
+                    height: s as i32,
+                    data,
+                }
             })
             .collect()
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
             title: APP_NAME.into(),
-            description: summary(&self.status),
+            description: match &self.update {
+                Some(v) => format!("{}\n{}", summary(&self.status), t!("mechctl {v} is available", v = v)),
+                None => summary(&self.status),
+            },
             icon_name: String::new(),
             icon_pixmap: vec![],
         }
@@ -306,6 +317,18 @@ impl ksni::Tray for MechTray {
             .into(),
             MenuItem::Separator,
         ];
+        if let Some(ver) = &self.update {
+            v.insert(
+                0,
+                StandardItem {
+                    label: t!("Update available: {v}. Open to install", v = ver),
+                    activate: Box::new(|_| send(Event::Open)),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            v.insert(1, MenuItem::Separator);
+        }
         if st.version.is_none() {
             // no daemon: the window explains why and can fix it
             v.push(
@@ -849,10 +872,13 @@ fn boot() -> (App, Task<Message>) {
     // developer switch: `--lang zh-CN` shows that language whatever the settings say (for screenshots)
     i18n::set(&arg_value("--lang").unwrap_or_else(|| Settings::load().language));
     let status = status_any(Path::new(SOCKET_PATH));
-    let tray = MechTray { status: status.clone() }
-        .spawn()
-        .map_err(|e| eprintln!("mechgui: tray unavailable: {e} (GNOME needs an AppIndicator extension)"))
-        .ok();
+    let tray = MechTray {
+        status: status.clone(),
+        update: None,
+    }
+    .spawn()
+    .map_err(|e| eprintln!("mechgui: tray unavailable: {e} (GNOME needs an AppIndicator extension)"))
+    .ok();
     let tray_only = std::env::args().any(|a| a == "--tray");
     let mut app = App {
         status,
@@ -1018,7 +1044,11 @@ impl App {
     fn sync_tray(&self) {
         if let Some(h) = &self.tray {
             let st = self.status.clone();
-            h.update(move |t| t.status = st);
+            let up = self.update_offer().map(|r| r.version.clone());
+            h.update(move |t| {
+                t.status = st;
+                t.update = up;
+            });
         }
     }
 
@@ -1440,6 +1470,7 @@ impl App {
                     Ok(_) => update::State::UpToDate,
                     Err(e) => update::State::Failed(e),
                 };
+                self.sync_tray();
                 self.announce_update()
             }
             Message::SetNotifyUpdates(on) => {
@@ -1517,6 +1548,7 @@ impl App {
                     self.settings.dismissed_version = r.version.clone();
                     self.settings.save();
                 }
+                self.sync_tray();
                 Task::none()
             }
             Message::SetLanguage(code) => {
@@ -3040,7 +3072,10 @@ fn dump_icons(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
     for (r, p) in powers.iter().enumerate() {
         for (c, l) in letters.iter().enumerate() {
-            let tile = icon::render(cell, *l, icon::power_color(*p), icon::power_level(*p));
+            let mut tile = icon::render(cell, *l, icon::power_color(*p), icon::power_level(*p));
+            if r == powers.len() - 1 {
+                icon::badge(cell, &mut tile); // the last row shows the update badge
+            }
             let (x0, y0) = (pad + c as u32 * (cell + pad), pad + r as u32 * (cell + pad));
             for y in 0..cell {
                 for x in 0..cell {

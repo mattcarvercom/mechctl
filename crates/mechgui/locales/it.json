@@ -172,5 +172,6 @@
   "{name} is at {temp} °C, above your alert level of {limit} °C. Check the vents, or set the fans to Max.": "{name} è a {temp} °C, sopra il tuo livello di avviso di {limit} °C. Controlla le prese d'aria oppure imposta le ventole su Max.",
   "Shows a desktop notification, once, when a newer version of mechctl is found.": "Mostra una notifica sul desktop, una sola volta, quando viene trovata una versione più recente di mechctl.",
   "Shows a desktop notification when the CPU, GPU or SSD stays above its level for about 20 seconds. It speaks up once, then waits until the temperature has dropped well below the level, and never more than once every 10 minutes. Off unless you turn it on: a laptop under load is often hot on purpose.": "Mostra una notifica sul desktop quando CPU, GPU o SSD restano sopra il loro livello per circa 20 secondi. Avvisa una sola volta, poi attende che la temperatura scenda ben al di sotto del livello e non più di una volta ogni 10 minuti. Disattivata finché non la attivi: un portatile sotto carico spesso è caldo di proposito.",
-  "Notifications": "Notifiche"
+  "Notifications": "Notifiche",
+  "Update available: {v}. Open to install": "Aggiornamento disponibile: {v}. Apri per installare"
 }

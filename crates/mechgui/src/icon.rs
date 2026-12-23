@@ -137,6 +137,51 @@ pub fn render(size: u32, letter: char, bg: [u8; 3], level: u8) -> Vec<u8> {
     out
 }
 
+/// Draw an "update available" dot in the top right corner of a tile made by `render` (ARGB32, A first): an amber disc
+/// with a ring in the tile's dark shade so it reads on any panel.
+pub fn badge(size: u32, tile: &mut [u8]) {
+    const SS: u32 = 4;
+    let (cx, cy, r, ring) = (0.80_f32, 0.20_f32, 0.15_f32, 0.05_f32);
+    for py in 0..size {
+        for px in 0..size {
+            let (mut dot, mut edge) = (0u32, 0u32);
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let x = (px as f32 + (sx as f32 + 0.5) / SS as f32) / size as f32;
+                    let y = (py as f32 + (sy as f32 + 0.5) / SS as f32) / size as f32;
+                    let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+                    if d <= r {
+                        dot += 1;
+                    } else if d <= r + ring {
+                        edge += 1;
+                    }
+                }
+            }
+            let i = ((py * size + px) * 4) as usize;
+            let n = SS * SS;
+            // the ring first (dark, opaque), then the dot over it
+            let blend = |t: &mut [u8], c: [u8; 3], cover: u32| {
+                if cover == 0 {
+                    return;
+                }
+                let a = t[0] as u32;
+                let na = cover * 255 / n;
+                let out_a = na + a * (255 - na) / 255;
+                for k in 0..3 {
+                    t[1 + k] = ((c[k] as u32 * na + t[1 + k] as u32 * a * (255 - na) / 255) / out_a.max(1)) as u8;
+                }
+                t[0] = out_a as u8;
+            };
+            let px4 = &mut tile[i..i + 4];
+            blend(px4, [0x14, 0x15, 0x1c], edge + dot);
+            blend(px4, BADGE, dot);
+        }
+    }
+}
+
+/// The badge colour: amber, not the red/green the power profiles already use.
+const BADGE: [u8; 3] = [0xff, 0xb0, 0x20];
+
 pub fn fan_letter(profile: Option<&str>) -> char {
     match profile {
         Some("Auto") => 'A',
@@ -263,6 +308,17 @@ pub fn app_icon_svg() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_badge_marks_the_corner_and_leaves_the_rest() {
+        let plain = super::render(32, 'A', [10, 120, 60], 2);
+        let mut marked = plain.clone();
+        super::badge(32, &mut marked);
+        let at = |t: &Vec<u8>, x: usize, y: usize| t[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4].to_vec();
+        assert_ne!(at(&plain, 24, 8), at(&marked, 24, 8), "the corner has the dot");
+        assert_eq!(at(&marked, 24, 8)[0], 255, "and it is opaque");
+        assert_eq!(at(&plain, 6, 26), at(&marked, 6, 26), "the opposite corner is untouched");
+    }
+
     use super::*;
 
     fn px(buf: &[u8], size: u32, x: u32, y: u32) -> [u8; 4] {
