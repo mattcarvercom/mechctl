@@ -172,6 +172,8 @@ fn install_from(kind: Kind, file: &Path, sha256: &str, dir: &Path) -> Result<(),
             run(Command::new("sh")
                 .arg("packaging/install.sh")
                 .arg("--system-only")
+                // pkexec starts programs with a bare PATH that lacks /usr/local/bin
+                .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
                 .current_dir(&root))
         }
         Kind::Deb => {

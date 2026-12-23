@@ -5,6 +5,9 @@
 #   --system-only  only what needs root (binaries, units, launcher entry, icons) and no per-user files or services.
 #                  The window's "Install update" runs this as root through pkexec, where $HOME is not the user's.
 set -eu
+# pkexec (the window's updater) starts with a bare PATH that lacks /usr/local/bin
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export PATH
 cd "$(dirname "$0")/.."
 
 # as root already (the in-app updater, or a root shell) there is no sudo to call, and it may not be installed
@@ -59,6 +62,6 @@ fi
 sleep 2
 systemctl is-active mechctl.service
 [ "$SYSTEM_ONLY" -eq 0 ] && systemctl --user is-active mechgui.service
-mechctl status
-mechctl --version
+/usr/local/bin/mechctl status
+/usr/local/bin/mechctl --version
 exit 0
